@@ -751,7 +751,7 @@ void dec0_ms_state::base(machine_config &config)
 	m_mod1->in_callback<1>().set_ioport("IN1");
 	m_mod1->in_callback<2>().set_ioport("SW2");
 	m_mod1->in_callback<3>().set_ioport("SW1");
-	m_mod1->add_route(ALL_OUTPUTS, "mono", 0.30);
+	m_mod1->add_route(ALL_OUTPUTS, "mono", 1.0);
 }
 
 void automat_ms_state::automatm(machine_config &config)

@@ -5,10 +5,11 @@
     Gaelco Modular System MOD 1 sound board
 
     Z80, 2 x YM2203C + 2 x Y3014B, one EPROM (IC12), 8 KB RAM, 82S123
-    decoder PROM (IC20) and two banks of 8 DIP switches. Some games add a
-    small sub board with an OKI M5205 and its latch; its VCK is then the
-    interrupt source. Cabal acknowledges it with writes to the latch area
-    with A1 high.
+    decoder PROM (IC20) and two banks of 8 DIP switches. There's no crystal:
+    a plug-in module (C0101, C0102 or C0103) sits next to the 74LS107 and
+    74LS74 dividers. Some games add a small sub board with an OKI M5205, a
+    384 kHz resonator and a latch; its VCK is then the interrupt source.
+    Cabal acknowledges it with writes to the latch area with A1 high.
 
     Gryzor and Double Dragon use a 6809 version (Motorola SC84014P). Its
     interrupt goes to FIRQ, and its PROMs have outputs 6 and 7 the other way
@@ -136,20 +137,20 @@ void gaelco_ms_mod1_device_base::device_add_mconfig(machine_config &config)
 	YM2203(config, m_ym[0], DERIVED_CLOCK(1, 1));
 	m_ym[0]->port_a_read_callback().set([this] () -> u8 { return m_in_cb[0](); });
 	m_ym[0]->port_b_read_callback().set([this] () -> u8 { return m_in_cb[1](); });
-	m_ym[0]->add_route(ALL_OUTPUTS, *this, 0.50);
+	m_ym[0]->add_route(ALL_OUTPUTS, *this, 0.15);
 
 	YM2203(config, m_ym[1], DERIVED_CLOCK(1, 1));
 	m_ym[1]->port_a_read_callback().set([this] () -> u8 { return m_in_cb[2](); });
 	m_ym[1]->port_b_read_callback().set([this] () -> u8 { return m_in_cb[3](); });
-	m_ym[1]->add_route(ALL_OUTPUTS, *this, 0.50);
+	m_ym[1]->add_route(ALL_OUTPUTS, *this, 0.15);
 }
 
 void gaelco_ms_mod1_device_base::add_adpcm(machine_config &config)
 {
-	MSM5205(config, m_msm, 384'000); // unverified
+	MSM5205(config, m_msm, 384_kHz_XTAL);
 	m_msm->set_prescaler_selector(msm5205_device::S48_4B);
 	m_msm->vck_callback().set(FUNC(gaelco_ms_mod1_device_base::int_w));
-	m_msm->add_route(ALL_OUTPUTS, *this, 0.80);
+	m_msm->add_route(ALL_OUTPUTS, *this, 0.24);
 }
 
 void gaelco_ms_mod1_device_base::device_start()

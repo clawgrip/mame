@@ -147,6 +147,7 @@ void gaelco_ms_mod9_device_base::device_add_mconfig(machine_config &config)
 	MSM5205(config, m_msm, 384_kHz_XTAL);
 	m_msm->set_prescaler_selector(msm5205_device::S96_4B);
 	m_msm->vck_legacy_callback().set(FUNC(gaelco_ms_mod9_device_base::adpcm_vck));
+	m_msm->add_route(ALL_OUTPUTS, *this, 0.80);
 }
 
 void gaelco_ms_mod9_device_base::device_start()
@@ -389,7 +390,6 @@ void gaelco_ms_mod9_device::device_add_mconfig(machine_config &config)
 
 	YM3812(config, m_opl, 16_MHz_XTAL / 4); // divider not verified
 	m_opl->add_route(ALL_OUTPUTS, *this, 0.80);
-	m_msm->add_route(ALL_OUTPUTS, *this, 0.80);
 }
 
 
@@ -408,5 +408,4 @@ void gaelco_ms_mod9_ym2203_device::device_add_mconfig(machine_config &config)
 	m_opn[0]->add_route(ALL_OUTPUTS, *this, 0.40);
 	YM2203(config, m_opn[1], 16_MHz_XTAL / 4); // divider not verified
 	m_opn[1]->add_route(ALL_OUTPUTS, *this, 0.40);
-	m_msm->add_route(ALL_OUTPUTS, *this, 0.20);
 }

@@ -323,7 +323,7 @@ void galspanic_ms_state::newquiz(machine_config &config)
 	m_mod1->in_callback<1>().set_ioport("IN1");
 	m_mod1->in_callback<2>().set_ioport("SW2");
 	m_mod1->in_callback<3>().set_ioport("SW1");
-	m_mod1->add_route(ALL_OUTPUTS, "mono", 0.80);
+	m_mod1->add_route(ALL_OUTPUTS, "mono", 1.0);
 }
 
 
