@@ -24,6 +24,7 @@
 
     TODO:
     - sprite priority
+    - sound: in some races the music fades out and stays off, although the sound board gets every command
     - what each DIP switch selects: at boot the program writes SW1 with its complement, and bits of SW2,
       over settings of the original game (the ones its EEPROM holds); with SW1:1, 2 or 3 on the game
       takes coins instead of free play, and SW2:8, 7 and 4 change the drones of the attract race

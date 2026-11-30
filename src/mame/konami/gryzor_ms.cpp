@@ -588,4 +588,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 1987, gryzorm, contra, gryzorm, gryzorm, gryzor_ms_state, init_gryzorm, ROT90, "bootleg (Gaelco / Ervisa)", "Gryzor (Modular System)", MACHINE_NOT_WORKING )
+GAME( 1987, gryzorm, contra, gryzorm, gryzorm, gryzor_ms_state, init_gryzorm, ROT90, "bootleg (Gaelco / Ervisa)", "Gryzor (Modular System)", 0 )

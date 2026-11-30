@@ -558,4 +558,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 1990, raidenm,  raiden,  raidenm,  raidenm,  raiden_ms_state, empty_init,   ROT270, "bootleg (Gaelco / Ervisa)", "Raiden (Modular System)", MACHINE_NOT_WORKING )
+GAME( 1990, raidenm,  raiden,  raidenm,  raidenm,  raiden_ms_state, empty_init,   ROT270, "bootleg (Gaelco / Ervisa)", "Raiden (Modular System)", 0 )

@@ -31,6 +31,7 @@
     TODO:
     - the NMI source is unknown, once per frame with the vblank interrupt fits the program;
     - sound IRQs once testable;
+    - flip screen, which the program supports;
     - derive from slapfght_state (slapfght.cpp) once all the common points and differences are verified.
 */
 
@@ -482,4 +483,4 @@ void slapfght_ms_state::init_decryption()
 } // anonymous namespace
 
 
-GAME( 199?, slapfighm, alcon, slapfighm, slapfighm, slapfght_ms_state, init_decryption, ROT270, "bootleg (Gaelco / Ervisa)", "Slap Fight (Modular System)", MACHINE_NOT_WORKING )
+GAME( 199?, slapfighm, alcon, slapfighm, slapfighm, slapfght_ms_state, init_decryption, ROT270, "bootleg (Gaelco / Ervisa)", "Slap Fight (Modular System)", MACHINE_NO_COCKTAIL )

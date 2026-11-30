@@ -1091,7 +1091,7 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 199?, automatm,  robocop,  automatm,  automatm,  automat_ms_state,  empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Automat (bootleg of Robocop, Modular System)", MACHINE_NOT_WORKING )
-GAME( 199?, drgninjam, baddudes, drgninjam, drgninjam, ffantasy_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Dragon Ninja (Modular System)",                MACHINE_NOT_WORKING )
-GAME( 199?, ffantasym, hippodrm, ffantasym, ffantasym, ffantasy_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Fighting Fantasy (Modular System)",            MACHINE_NOT_WORKING )
-GAME( 199?, secretagm, secretag, secretagm, secretagm, ffantasy_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Secret Agent (Modular System)",                MACHINE_NOT_WORKING )
+GAME( 199?, automatm,  robocop,  automatm,  automatm,  automat_ms_state,  empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Automat (bootleg of Robocop, Modular System)", 0 )
+GAME( 199?, drgninjam, baddudes, drgninjam, drgninjam, ffantasy_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Dragon Ninja (Modular System)",                0 )
+GAME( 199?, ffantasym, hippodrm, ffantasym, ffantasym, ffantasy_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Fighting Fantasy (Modular System)",            MACHINE_IMPERFECT_SOUND )
+GAME( 199?, secretagm, secretag, secretagm, secretagm, ffantasy_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Secret Agent (Modular System)",                0 )
