@@ -163,7 +163,7 @@ void pcap_module::netdev_pcap::pcap_handler(u_char *user, const struct pcap_pkth
 	int const next = (curr + 1) & 0x1f;
 	if (ctx->m_tail.load(std::memory_order_acquire) == next)
 	{
-		printf("buffer full, dropping packet\n");
+		osd_printf_verbose("buffer full, dropping packet\n");
 		return;
 	}
 	int const len = std::min<int>(h->caplen, sizeof(ctx->m_packets[curr]));
@@ -228,11 +228,11 @@ int pcap_module::netdev_pcap::send(void const *buf, int len)
 {
 	if (!m_p)
 	{
-		printf("send invoked, but no pcap context\n");
+		osd_printf_error("send invoked, but no pcap context\n");
 		return 0;
 	}
 	int ret = (*m_module.pcap_sendpacket_dl)(m_p, reinterpret_cast<const u_char *>(buf), len);
-	printf("sent packet length %d, returned %d\n", len, ret);
+	osd_printf_verbose("sent packet length %d, returned %d\n", len, ret);
 	return !ret ? len : 0;
 }
 
