@@ -32,6 +32,7 @@ TODO:
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod4.h"
 #include "../gaelco/gaelco_ms_mod51.h"
+#include "../gaelco/gaelco_ms_mod61.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -52,8 +53,9 @@ public:
 		m_mod4_tx(*this, "mod4_tx"),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
+		m_mod6(*this, "mod6"),
 		m_gfxdecode(*this, "gfxdecode"),
-		m_spriteram(*this, "spriteram")
+		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
 	{ }
 
 	void bloodbrom(machine_config &config) ATTR_COLD;
@@ -68,19 +70,20 @@ private:
 	required_device<gaelco_ms_mod4_device> m_mod4_tx;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<gfxdecode_device> m_gfxdecode;
 
-	required_shared_ptr<uint16_t> m_spriteram;
+	memory_share_creator<u16> m_spriteram;
 
 	u16 m_scroll[3][2]{}; // fg, bg and text boards: x, y
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	u16 irq_ack_r();
-	void irq_ack_w(u16 data);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void main_program_map(address_map &map) ATTR_COLD;
+	void install_mod4(address_space_installer &space, offs_t start, offs_t vram, offs_t scroll, unsigned which) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
 
@@ -123,43 +126,56 @@ uint32_t bloodbro_ms_state::screen_update(screen_device &screen, bitmap_ind16 &b
 }
 
 
-u16 bloodbro_ms_state::irq_ack_r()
-{
-	if (!machine().side_effects_disabled())
-		m_maincpu->set_input_line(4, CLEAR_LINE);
-
-	return 0xffff;
-}
-
-void bloodbro_ms_state::irq_ack_w(u16 data)
-{
-	m_maincpu->set_input_line(4, CLEAR_LINE);
-}
-
-
 void bloodbro_ms_state::main_program_map(address_map &map)
 {
-	map(0x000000, 0x07ffff).rom();
-	map(0x080000, 0x08bfff).ram(); // original vram is in here, but bootleg copies some of it elsewhere for use
-	map(0x08c000, 0x08c7ff).rw(m_mod4[1], FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x08c800, 0x08d7ff).ram();
-	map(0x08c800, 0x08c803).lrw16(NAME([this] (offs_t offset) -> u16 { return m_scroll[1][offset]; }), NAME([this] (offs_t offset, u16 data, u16 mem_mask) { COMBINE_DATA(&m_scroll[1][offset]); }));
-	map(0x08d000, 0x08d003).lrw16(NAME([this] (offs_t offset) -> u16 { return m_scroll[2][offset]; }), NAME([this] (offs_t offset, u16 data, u16 mem_mask) { COMBINE_DATA(&m_scroll[2][offset]); }));
-	map(0x08d800, 0x08dfff).rw(m_mod4_tx, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x08e000, 0x08ffff).ram();
 	map(0x0a0000, 0x0a000d).nopw(); // remnants of original code (Seibu sound system)?
 	map(0x0c0100, 0x0c0101).nopw(); // ??? written once
-	map(0x0e0000, 0x0e000f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
-	map(0x100000, 0x1003ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0x100400, 0x1007ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
-	map(0x100800, 0x100fff).ram();
-	map(0x101000, 0x1017ff).ram().share(m_spriteram);
-	map(0x101800, 0x101fff).ram();
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it
-	map(0x102000, 0x102fff).rw(FUNC(bloodbro_ms_state::irq_ack_r), FUNC(bloodbro_ms_state::irq_ack_w));
-	map(0x18d000, 0x18d7ff).w(m_mod4[0], FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x18d800, 0x18d803).lw16(NAME([this] (offs_t offset, u16 data, u16 mem_mask) { COMBINE_DATA(&m_scroll[0][offset]); }));
 }
+
+void bloodbro_ms_state::install_mod4(address_space_installer &space, offs_t start, offs_t vram, offs_t scroll, unsigned which)
+{
+	gaelco_ms_mod4_device &board = (which < 2) ? *m_mod4[which] : *m_mod4_tx;
+	space.install_readwrite_handler(start + vram, start + vram + 0x7ff,
+			read16sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram_r)), write16s_delegate(board, FUNC(gaelco_ms_mod4_device::vram_w)));
+	space.install_write_handler(start + scroll, start + scroll + 0x003,
+			write16s_delegate(*this, [this, which] (offs_t offset, u16 data, u16 mem_mask) { COMBINE_DATA(&m_scroll[which][offset]); }, "scroll_w"));
+}
+
+void bloodbro_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
+{
+	switch (select)
+	{
+	case 0x8: // MOD 21/1 palette
+		space.install_readwrite_handler(start, start + 0x3ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
+		space.install_readwrite_handler(start + 0x400, start + 0x7ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
+		break;
+
+	case 0x9: // MOD 51 sprite list, the program also writes the word after it
+		space.install_ram(start, start + 0x7ff, m_spriteram.target());
+		space.nop_write(start + 0x800, start + 0x801);
+		break;
+
+	case 0xb: // text MOD 4 board, scroll registers first
+		install_mod4(space, start, 0x800, 0x000, 2);
+		break;
+
+	case 0xc: // foreground MOD 4 board
+		install_mod4(space, start, 0x000, 0x800, 0);
+		break;
+
+	case 0xd: // background MOD 4 board
+		install_mod4(space, start, 0x000, 0x800, 1);
+		break;
+
+	case 0xf: // MOD 1, A1-A3
+		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
+				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
+		break;
+	}
+}
+
 
 static INPUT_PORTS_START( bloodbrom )
 	PORT_INCLUDE( gaelco_ms_mod1 ) // the sound program also passes the start buttons as button 3
@@ -253,6 +269,15 @@ void bloodbro_ms_state::bloodbrom(machine_config &config)
 	m_maincpu->set_addrmap(AS_PROGRAM, &bloodbro_ms_state::main_program_map);
 	m_maincpu->set_vblank_int("screen", FUNC(bloodbro_ms_state::irq4_line_assert));
 
+	// the decoder takes IC17/IC8 and IC20/IC11 for one 256 KB area, pin 19 choosing the pair
+	GAELCO_MS_MOD61_DECODER(config, m_mod6);
+	m_mod6->set_space(m_maincpu, AS_PROGRAM);
+	m_mod6->set_rom("maincpu");
+	m_mod6->set_eproms(5, 0x00000, 0x40000);
+	m_mod6->set_eproms(4, 0x40000, 0x20000);
+	m_mod6->set_install_callback(FUNC(bloodbro_ms_state::mod6_install));
+	m_mod6->irq_ack().set_inputline(m_maincpu, 4, CLEAR_LINE);
+
 	// video hardware
 	screen_device &screen(SCREEN(config, "screen"));
 	screen.set_raw(24_MHz_XTAL / 4, 384, 0, 256, 266, 16, 240); // MOD 21/1 PROMs 211 and 202
@@ -312,6 +337,9 @@ ROM_START( bloodbrom )
 	ROM_LOAD16_BYTE( "6-1_bb604.ic25",    0x40001, 0x10000, CRC(cc069a40) SHA1(314b27cde5427b285272840f41da097326b39ee9) )
 	ROM_LOAD16_BYTE( "6-1_bb601.ic26",    0x40000, 0x10000, CRC(d06bf68d) SHA1(7df7a99805aa7dd2ad91fb3d641e369c058cc6ae) )
 
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD 6/1 board, address decoder
+	ROM_LOAD( "6-1_646_gal16v8-20hb1.ic7", 0x000, 0x117, CRC(902b39f3) SHA1(2898044a124b125aa4445d80ae9f32c6b704caba) )
+
 	ROM_REGION( 0x10000, "mod1", 0 ) // on MOD 1/2 board
 	ROM_LOAD( "1-2_bb101.ic12",  0x00000, 0x10000, CRC(3e184e74) SHA1(031cd37fe6d09daf8c9e88562da99fde03f52109) )
 
@@ -364,7 +392,6 @@ ROM_START( bloodbrom )
 
 	ROM_REGION( 0x1000, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "6-1_606_gal16v8-20hb1.ic13",    0x000, 0x117, CRC(6fc7e412) SHA1(b9512d597bb9cec765b8caf26a51e7e4ed5d07b3) )
-	ROM_LOAD( "6-1_646_gal16v8-20hb1.ic7",     0x000, 0x117, CRC(902b39f3) SHA1(2898044a124b125aa4445d80ae9f32c6b704caba) )
 	ROM_LOAD( "4-3_403_gal16v8-25hb1.ic29",    0x000, 0x117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
 	ROM_LOAD( "4-3-a_p0403_pal16r8acn.ic29",   0x000, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
 	ROM_LOAD( "4-3-b_403_gal16v8-25hb1.ic19",  0x000, 0x117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )

@@ -28,8 +28,10 @@
     the others. The first sprite of each colour it converts chooses for all of them. It sets the flip
     screen switch of the original game and undoes the flip on the sprites.
 
-    The second halves of 603 and 606 hold the original second program pair (b30_26_ii.8j and
-    b30_27_ii.8h), not used.
+    Pin 1 of the CPU board's decoder takes FC0 instead of A23: at 0x20000-0x2ffff opcode fetches come
+    from the first halves of 603 and 606, the bootleg's code, and data reads from the second halves, the
+    original second program pair (b30_26_ii.8j and b30_27_ii.8h); at 0xa0000-0xaffff data reads come from
+    the first halves, where the bootleg keeps its own tables.
 
     TODO:
     - positions: the fitted ones of the MOD 4 and MOD 51 boards (see those devices) put the layers 2
@@ -51,6 +53,7 @@
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod4.h"
 #include "../gaelco/gaelco_ms_mod51.h"
+#include "../gaelco/gaelco_ms_mod61.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -71,9 +74,10 @@ public:
 		m_mod4_tx(*this, "mod4_tx"),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
+		m_mod6(*this, "mod6"),
 		m_screen(*this, "screen"),
 		m_gfxdecode(*this, "gfxdecode"),
-		m_spriteram(*this, "spriteram")
+		m_spriteram(*this, "spriteram", 0x400, ENDIANNESS_BIG)
 	{ }
 
 	void twincobrm(machine_config &config) ATTR_COLD;
@@ -88,24 +92,25 @@ private:
 	required_device<gaelco_ms_mod4_device> m_mod4_tx;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<screen_device> m_screen;
 	required_device<gfxdecode_device> m_gfxdecode;
 
-	required_shared_ptr<u16> m_spriteram;
+	memory_share_creator<u16> m_spriteram;
 
 	u16 m_scroll[3][2]{}; // fg, bg and text boards: x, y
 
 	void fg_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	void tx_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	template <unsigned Which> void scroll_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	u16 irq_ack_r();
-	void irq_ack_w(u16 data);
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 	void vblank_irq(int state);
 
-	void main_map(address_map &map) ATTR_COLD;
+	void opcodes_map(address_map &map) ATTR_COLD { }
+	void install_mod4(address_space_installer &space, offs_t start, offs_t end, u8 lines, gaelco_ms_mod4_device &board) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
 
@@ -134,19 +139,6 @@ void twincobr_ms_state::scroll_w(offs_t offset, u16 data, u16 mem_mask)
 	COMBINE_DATA(&m_scroll[Which][offset]);
 	if ((Which == 0) && offset && BIT(old ^ m_scroll[Which][offset], 11))
 		m_mod4[0]->mark_all_dirty();
-}
-
-u16 twincobr_ms_state::irq_ack_r()
-{
-	if (!machine().side_effects_disabled())
-		m_maincpu->set_input_line(4, CLEAR_LINE);
-
-	return 0xffff;
-}
-
-void twincobr_ms_state::irq_ack_w(u16 data)
-{
-	m_maincpu->set_input_line(4, CLEAR_LINE);
 }
 
 void twincobr_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
@@ -183,23 +175,56 @@ void twincobr_ms_state::vblank_irq(int state)
 }
 
 
-void twincobr_ms_state::main_map(address_map &map)
+void twincobr_ms_state::install_mod4(address_space_installer &space, offs_t start, offs_t end, u8 lines, gaelco_ms_mod4_device &board)
 {
-	map(0x000000, 0x02ffff).mirror(0x080000).rom();
-	map(0x030000, 0x033fff).ram();
-	map(0x040000, 0x041fff).ram(); // the first 4 KB is the sprite RAM of the original game, copied to the sprite board
-	map(0x050000, 0x0503ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0x050400, 0x0507ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
-	map(0x054000, 0x055fff).rw(m_mod4_tx, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x056000, 0x056003).w(FUNC(twincobr_ms_state::scroll_w<2>));
-	map(0x058000, 0x059fff).rw(m_mod4[0], FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x059ffc, 0x059fff).w(FUNC(twincobr_ms_state::scroll_w<0>));
-	map(0x05c000, 0x05dfff).rw(m_mod4[1], FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x05dffc, 0x05dfff).w(FUNC(twincobr_ms_state::scroll_w<1>));
-	map(0x060000, 0x0603ff).ram().share(m_spriteram);
-	map(0x078000, 0x07800f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it
-	map(0x07c000, 0x07ffff).rw(FUNC(twincobr_ms_state::irq_ack_r), FUNC(twincobr_ms_state::irq_ack_w));
+	// 8 KB tile map, the decoder gives the board its A12
+	offs_t const base = BIT(lines, 0) << 11;
+	space.install_readwrite_handler(start, end,
+			read16sm_delegate(*this, [&board, base] (offs_t offset) { return board.vram_r(base | offset); }, "vram_r"),
+			write16s_delegate(*this, [&board, base] (offs_t offset, u16 data, u16 mem_mask) { board.vram_w(base | offset, data, mem_mask); }, "vram_w"));
+}
+
+void twincobr_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
+{
+	switch (select)
+	{
+	case 0x8: // MOD 21/1 palette
+		space.install_readwrite_handler(start, start + 0x3ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
+		space.install_readwrite_handler(start + 0x400, start + 0x7ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
+		break;
+
+	case 0x9: // MOD 51 sprite list
+		space.install_ram(start, start + 0x3ff, m_spriteram.target());
+		break;
+
+	case 0xb: // text MOD 4 board
+		install_mod4(space, start, end, lines, *m_mod4_tx);
+		break;
+
+	case 0xc: // text MOD 4 board scroll registers
+		if (!BIT(lines, 0))
+			space.install_write_handler(start, start + 0x003, write16s_delegate(*this, FUNC(twincobr_ms_state::scroll_w<2>)));
+		break;
+
+	case 0xd: // foreground MOD 4 board, its scroll registers at the end
+		install_mod4(space, start, end, lines, *m_mod4[0]);
+		if (BIT(lines, 0))
+			space.install_write_handler(start + 0xffc, start + 0xfff, write16s_delegate(*this, FUNC(twincobr_ms_state::scroll_w<0>)));
+		break;
+
+	case 0xe: // background MOD 4 board, its scroll registers at the end
+		install_mod4(space, start, end, lines, *m_mod4[1]);
+		if (BIT(lines, 0))
+			space.install_write_handler(start + 0xffc, start + 0xfff, write16s_delegate(*this, FUNC(twincobr_ms_state::scroll_w<1>)));
+		break;
+
+	case 0xf: // MOD 1, A1-A3
+		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
+				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
+		break;
+	}
 }
 
 
@@ -266,7 +291,16 @@ void twincobr_ms_state::twincobrm(machine_config &config)
 {
 	// basic machine hardware
 	M68000(config, m_maincpu, 20_MHz_XTAL / 2); // divisor unknown
-	m_maincpu->set_addrmap(AS_PROGRAM, &twincobr_ms_state::main_map);
+	m_maincpu->set_addrmap(AS_OPCODES, &twincobr_ms_state::opcodes_map);
+
+	GAELCO_MS_MOD61_DECODER(config, m_mod6);
+	m_mod6->set_space(m_maincpu, AS_PROGRAM);
+	m_mod6->set_opcodes_space(m_maincpu, AS_OPCODES);
+	m_mod6->set_rom("maincpu");
+	m_mod6->set_eproms(4, 0x00000, 0x20000);
+	m_mod6->set_eproms(5, 0x20000, 0x20000);
+	m_mod6->set_install_callback(FUNC(twincobr_ms_state::mod6_install));
+	m_mod6->irq_ack().set_inputline(m_maincpu, 4, CLEAR_LINE);
 
 	// video hardware
 	SCREEN(config, m_screen);
@@ -334,6 +368,9 @@ ROM_START( twincobrm )
 	ROM_LOAD16_BYTE( "mod_6-1_tw_603.ic17",    0x20000, 0x10000, CRC(c50a31ae) SHA1(06fd0f1710de88c72cfece5e8202c9a3c726caaf) ) // 2nd half = b30_26_ii.8j
 	ROM_LOAD16_BYTE( "mod_6-1_tw_606.ic8",     0x20001, 0x10000, CRC(fa8df9ed) SHA1(7b713edf6e5a9d2a0a930501b1f66be7eed95074) ) // 2nd half = b30_27_ii.8h
 
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD 6/1 board, address decoder
+	ROM_LOAD( "mod_6-1_624_gal16v8.ic7", 0x000, 0x117, CRC(e044b4dc) SHA1(e83211758303a1e1fc50b78f6cfacc9c4b7c71c4) )
+
 	ROM_REGION( 0x08000, "mod1", 0 ) // on MOD 1/3 board
 	ROM_LOAD( "mod_1-3_tw_101.ic12",           0x00000, 0x08000, CRC(e1aafdf5) SHA1(3441fc32c4eba46fa84010a437d5627fe7cdb2d0) )
 
@@ -374,7 +411,6 @@ ROM_START( twincobrm )
 	ROM_LOAD( "mod_4-3_b_404_gal16v8.ic29",    0x00000, 0x00117, CRC(9e360ea4) SHA1(095932874ce385e1079194ebdb20cd4933ca6395) ) // Same as on MOD 4/3-A
 	ROM_LOAD( "mod_51-3_p0503_pal16r6.ic46",   0x00000, 0x00104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
 	ROM_LOAD( "mod_6-1_604_gal16v8.ic13",      0x00000, 0x00117, CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) )
-	ROM_LOAD( "mod_6-1_624_gal16v8.ic7",       0x00000, 0x00117, CRC(e044b4dc) SHA1(e83211758303a1e1fc50b78f6cfacc9c4b7c71c4) )
 ROM_END
 
 } // anonymous namespace

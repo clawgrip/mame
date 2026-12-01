@@ -116,6 +116,7 @@
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod4.h"
 #include "../gaelco/gaelco_ms_mod51.h"
+#include "../gaelco/gaelco_ms_mod61.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -135,28 +136,30 @@ protected:
 		m_mod1(*this, "mod1"),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
+		m_mod6(*this, "mod6"),
 		m_screen(*this, "screen"),
 		m_gfxdecode(*this, "gfxdecode"),
-		m_spritelist(*this, "spritelist")
+		m_spritelist(*this, "spritelist", 0x400, ENDIANNESS_BIG)
 	{ }
 
 	required_device<cpu_device> m_maincpu;
 	required_device<gaelco_ms_mod1_adpcm_device> m_mod1;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<screen_device> m_screen;
 	required_device<gfxdecode_device> m_gfxdecode;
 
-	required_shared_ptr<u16> m_spritelist;
+	memory_share_creator<u16> m_spritelist;
 
 	void base(machine_config &config) ATTR_COLD;
+	void install_palette(address_space_installer &space, offs_t start) ATTR_COLD;
+	void install_mod1(address_space_installer &space, offs_t start, offs_t end) ATTR_COLD;
 
 	TILEMAP_MAPPER_MEMBER(pages_2x2_scan);
 	u8 sprite_byte(offs_t offset) const { return m_spritelist[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	void vblank_irq(int state);
-	void irq_ack_w(u16 data);
-	u16 irq_ack_r();
 };
 
 
@@ -165,8 +168,8 @@ class automat_ms_state : public dec0_ms_state
 public:
 	automat_ms_state(const machine_config &mconfig, device_type type, const char *tag) :
 		dec0_ms_state(mconfig, type, tag),
-		m_vram(*this, "vram%u", 0U),
-		m_regs(*this, "regs")
+		m_vram(*this, "vram%u", 0U, 0x800U, ENDIANNESS_BIG),
+		m_regs(*this, "regs", 0x10, ENDIANNESS_BIG)
 	{ }
 
 	void automatm(machine_config &config) ATTR_COLD;
@@ -177,12 +180,12 @@ protected:
 private:
 	enum : u8 { TX, PF1, PF2 };
 
-	required_shared_ptr_array<u16, 3> m_vram;
-	required_shared_ptr<u16> m_regs;
+	memory_share_array_creator<u16, 3> m_vram;
+	memory_share_creator<u16> m_regs;
 
 	tilemap_t *m_tilemap[3]{};
 
-	void automatm_map(address_map &map) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 
 	TILE_GET_INFO_MEMBER(get_tx_tile_info);
 	TILE_GET_INFO_MEMBER(get_pf1_tile_info);
@@ -213,9 +216,8 @@ private:
 
 	void video(machine_config &config) ATTR_COLD;
 
-	void drgninjam_map(address_map &map) ATTR_COLD;
-	void ffantasym_map(address_map &map) ATTR_COLD;
 	void secretagm_map(address_map &map) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 
 	TILEMAP_MAPPER_MEMBER(pages_4x1_scan);
 	void secretagm_tx_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
@@ -253,16 +255,19 @@ void dec0_ms_state::vblank_irq(int state)
 		m_maincpu->set_input_line(4, ASSERT_LINE);
 }
 
-void dec0_ms_state::irq_ack_w(u16 data)
+void dec0_ms_state::install_palette(address_space_installer &space, offs_t start)
 {
-	m_maincpu->set_input_line(4, CLEAR_LINE);
+	space.install_readwrite_handler(start, start + 0x3ff,
+			read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
+	space.install_readwrite_handler(start + 0x400, start + 0x7ff,
+			read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
 }
 
-u16 dec0_ms_state::irq_ack_r()
+void dec0_ms_state::install_mod1(address_space_installer &space, offs_t start, offs_t end)
 {
-	if (!machine().side_effects_disabled())
-		m_maincpu->set_input_line(4, CLEAR_LINE);
-	return 0;
+	// A1-A3
+	space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
+			read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
 }
 
 
@@ -326,22 +331,39 @@ uint32_t automat_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bi
 }
 
 
-void automat_ms_state::automatm_map(address_map &map)
+void automat_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	map(0x000000, 0x03ffff).rom();
-	map(0x240000, 0x243fff).ram();
-	map(0x244000, 0x2447ff).ram().w(FUNC(automat_ms_state::vram_w<TX>)).share(m_vram[TX]);
-	map(0x24a000, 0x24a7ff).ram().w(FUNC(automat_ms_state::vram_w<PF1>)).share(m_vram[PF1]);
-	map(0x24d000, 0x24d7ff).ram().w(FUNC(automat_ms_state::vram_w<PF2>)).share(m_vram[PF2]);
-	map(0x30c000, 0x30c00f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
-	map(0x30c010, 0x30c011).noprw(); // the program still clears the original game's priority register
-	map(0x310000, 0x3103ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0x310400, 0x3107ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
-	map(0x400000, 0x40000f).ram().share(m_regs);
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it
-	map(0x500000, 0x500fff).rw(FUNC(automat_ms_state::irq_ack_r), FUNC(automat_ms_state::irq_ack_w));
-	map(0xff8000, 0xffbfff).ram();
-	map(0xffc000, 0xffc3ff).ram().share(m_spritelist);
+	switch (select)
+	{
+	case 0x8: // MOD 21/1 palette
+		install_palette(space, start);
+		break;
+
+	case 0x9: // MOD 51 sprite list
+		space.install_ram(start, start + 0x3ff, m_spritelist.target());
+		break;
+
+	case 0xa: // MOD 7/8 scroll registers
+		space.install_ram(start, start + 0x00f, m_regs.target());
+		break;
+
+	case 0xb: // MOD 7/8 tile maps: text (A12 low), and the two playfields
+	case 0xc:
+	case 0xd:
+	{
+		u32 const layer = (select == 0xb) ? TX : (select == 0xd) ? PF1 : PF2;
+		if ((layer == TX) && BIT(lines, 0))
+			break;
+		space.install_rom(start, start + 0x7ff, m_vram[layer].target());
+		space.install_write_handler(start, start + 0x7ff, (layer == TX) ? write16s_delegate(*this, FUNC(automat_ms_state::vram_w<TX>)) :
+				(layer == PF1) ? write16s_delegate(*this, FUNC(automat_ms_state::vram_w<PF1>)) : write16s_delegate(*this, FUNC(automat_ms_state::vram_w<PF2>)));
+		break;
+	}
+
+	case 0xf:
+		install_mod1(space, start, end);
+		break;
+	}
 }
 
 
@@ -435,42 +457,8 @@ uint32_t ffantasy_ms_state::screen_update_secretagm(screen_device &screen, bitma
 }
 
 
-void ffantasy_ms_state::drgninjam_map(address_map &map)
-{
-	// each EPROM half holds one of the two program areas of the original game
-	map(0x000000, 0x01ffff).rom();
-	map(0x040000, 0x05ffff).rom().region("maincpu", 0x20000);
-	map(0x244000, 0x245fff).rw(m_mod4_tx, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x24a000, 0x24afff).rw(m_mod4_b, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x24d000, 0x24dfff).rw(m_mod4_a, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x280000, 0x2803ff).ram().share(m_spritelist);
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it
-	map(0x290000, 0x290fff).rw(FUNC(ffantasy_ms_state::irq_ack_r), FUNC(ffantasy_ms_state::irq_ack_w));
-	map(0x30c000, 0x30c00f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
-	map(0x310000, 0x3103ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0x310400, 0x3107ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
-	map(0xff8000, 0xffffff).ram();
-}
-
-void ffantasy_ms_state::ffantasym_map(address_map &map)
-{
-	map(0x000000, 0x03ffff).rom();
-	map(0x242000, 0x243fff).ram();
-	map(0x244000, 0x244fff).rw(m_mod4_tx, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x24a000, 0x24afff).rw(m_mod4_a, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x24d000, 0x24dfff).rw(m_mod4_b, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it
-	map(0x290000, 0x290fff).rw(FUNC(ffantasy_ms_state::irq_ack_r), FUNC(ffantasy_ms_state::irq_ack_w));
-	map(0x30c000, 0x30c00f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
-	map(0x310000, 0x3103ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0x310400, 0x3107ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
-	map(0xfc0000, 0xfc03ff).ram().share(m_spritelist);
-	map(0xff8000, 0xffffff).ram();
-}
-
 void ffantasy_ms_state::secretagm_map(address_map &map)
 {
-	map(0x000000, 0x03ffff).rom();
 	// the code of the original game still writes the registers and scroll RAM of its BAC06 chips
 	map(0x240000, 0x24001f).nopw();
 	map(0x242000, 0x2427ff).nopw();
@@ -478,16 +466,34 @@ void ffantasy_ms_state::secretagm_map(address_map &map)
 	map(0x24c000, 0x24c7ff).nopw();
 	map(0x300000, 0x30001f).nopw();
 	map(0x300800, 0x30087f).nopw();
-	map(0x246000, 0x246fff).rw(m_mod4_a, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x24e000, 0x24efff).rw(m_mod4_tx, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x301000, 0x301fff).rw(m_mod4_b, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x304000, 0x307fff).ram();
-	map(0x310000, 0x3103ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0x310400, 0x3107ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
-	map(0x314000, 0x31400f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
-	map(0x380000, 0x3803ff).ram().share(m_spritelist);
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it
-	map(0x500000, 0x500fff).rw(FUNC(ffantasy_ms_state::irq_ack_r), FUNC(ffantasy_ms_state::irq_ack_w));
+}
+
+void ffantasy_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
+{
+	switch (select)
+	{
+	case 0x8: // MOD 21/1 palette
+		install_palette(space, start);
+		break;
+
+	case 0x9: // MOD 51 sprite list
+		space.install_ram(start, start + 0x3ff, m_spritelist.target());
+		break;
+
+	case 0xb: // text, front and back MOD 4 boards
+	case 0xc:
+	case 0xd:
+	{
+		gaelco_ms_mod4_device &board = (select == 0xb) ? *m_mod4_tx : (select == 0xc) ? *m_mod4_a : *m_mod4_b;
+		space.install_readwrite_handler(start, end,
+				read16sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram_r)), write16s_delegate(board, FUNC(gaelco_ms_mod4_device::vram_w)));
+		break;
+	}
+
+	case 0xf:
+		install_mod1(space, start, end);
+		break;
+	}
 }
 
 
@@ -730,6 +736,11 @@ void dec0_ms_state::base(machine_config &config)
 	// basic machine hardware
 	M68000(config, m_maincpu, 20_MHz_XTAL / 2); // divisor unknown
 
+	GAELCO_MS_MOD61_DECODER(config, m_mod6);
+	m_mod6->set_space(m_maincpu, AS_PROGRAM);
+	m_mod6->set_rom("maincpu");
+	m_mod6->irq_ack().set_inputline(m_maincpu, 4, CLEAR_LINE);
+
 	// video hardware
 	SCREEN(config, m_screen);
 	m_screen->set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 8, 248); // MOD 21/1 PROMs 201 and 205
@@ -758,7 +769,9 @@ void automat_ms_state::automatm(machine_config &config)
 {
 	base(config);
 
-	m_maincpu->set_addrmap(AS_PROGRAM, &automat_ms_state::automatm_map);
+	m_mod6->set_eproms(5, 0x00000, 0x20000);
+	m_mod6->set_eproms(6, 0x20000, 0x20000);
+	m_mod6->set_install_callback(FUNC(automat_ms_state::mod6_install));
 
 	m_screen->set_screen_update(FUNC(automat_ms_state::screen_update));
 	m_screen->screen_vblank().set(FUNC(automat_ms_state::vblank_irq));
@@ -800,7 +813,8 @@ void ffantasy_ms_state::drgninjam(machine_config &config)
 	base(config);
 	video(config);
 
-	m_maincpu->set_addrmap(AS_PROGRAM, &ffantasy_ms_state::drgninjam_map);
+	m_mod6->set_eproms(5, 0x00000, 0x40000); // the decoder puts each half at one of the two program areas of the original game
+	m_mod6->set_install_callback(FUNC(ffantasy_ms_state::mod6_install));
 
 	m_screen->set_screen_update(FUNC(ffantasy_ms_state::screen_update_drgninjam));
 
@@ -823,7 +837,9 @@ void ffantasy_ms_state::ffantasym(machine_config &config)
 	base(config);
 	video(config);
 
-	m_maincpu->set_addrmap(AS_PROGRAM, &ffantasy_ms_state::ffantasym_map);
+	m_mod6->set_eproms(5, 0x00000, 0x20000);
+	m_mod6->set_eproms(6, 0x20000, 0x20000);
+	m_mod6->set_install_callback(FUNC(ffantasy_ms_state::mod6_install));
 
 	m_screen->set_screen_update(FUNC(ffantasy_ms_state::screen_update_ffantasym));
 
@@ -858,6 +874,9 @@ ROM_START( automatm )
 	ROM_LOAD16_BYTE( "mod_6-1_automat_2au_606.ic26", 0x00001, 0x10000, CRC(f19fc5b6) SHA1(3d27ed69a4ab4d799c4afa779ac5d5083cd73cc2) )
 	ROM_LOAD16_BYTE( "mod_6-1_automat_2au_602.ic20", 0x20000, 0x10000, CRC(9d7b79e0) SHA1(e0d901b9b3cd62f7c947da04f7447ebfa88bf44a) )
 	ROM_LOAD16_BYTE( "mod_6-1_automat_2au_605.ic11", 0x20001, 0x10000, CRC(e655f9c3) SHA1(d5e99d542303d009277ccfc245f877e4e28603c9) )
+
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD 6/1 board, address decoder
+	ROM_LOAD( "mod_6-1_automat_633_gal16v8.ic7", 0x000, 0x117, CRC(b12c8fc7) SHA1(5bbae33f146fb9ae935e790afda17324dd7b0e55) )
 
 	ROM_REGION( 0x10000, "mod1", 0 ) // on MOD 1/5 board
 	ROM_LOAD( "mod_1-5_automat_2au_101.ic12", 0x00000, 0x10000, CRC(fc80cac1) SHA1(0f31d6c3f2ca1aa1c6d9ac5da28b75a6fbf8444b) )
@@ -917,7 +936,6 @@ ROM_START( automatm )
 
 	ROM_REGION( 0x1000, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_6-1_automat_604_gal16v8.ic13", 0x000, 0x117, NO_DUMP )
-	ROM_LOAD( "mod_6-1_automat_633_gal16v8.ic7",  0x200, 0x117, CRC(b12c8fc7) SHA1(5bbae33f146fb9ae935e790afda17324dd7b0e55) )
 	ROM_LOAD( "mod_7-8_7133_gal20v8.ic7",         0x400, 0x157, CRC(75c0363e) SHA1(0d3daf816a4fb549ef9e4a2d3cf2530acab3e6de) )
 	ROM_LOAD( "mod_7-8_7233_gal20v8.ic54",        0x600, 0x157, CRC(ca393ed5) SHA1(8ba8b85b1bf415f2f7ad3c75de271c8013254c7f) )
 	ROM_LOAD( "mod_7-8_7333_gal16v8.ic55",        0x800, 0x117, CRC(0c61be97) SHA1(8c6c5f29e8b91f90ff67caeed30e9e55860b335f) )
@@ -930,6 +948,9 @@ ROM_START( drgninjam )
 	ROM_REGION( 0x40000, "maincpu", 0 ) // on MOD 6/1 board, extremely similar to drgninjab in dec0.cpp
 	ROM_LOAD16_BYTE( "6-1_cpu_dn_603.ic17", 0x00000, 0x20000, CRC(1c3670df) SHA1(0e287a0b4494e702080e80a911c4762bbc6a5815) )
 	ROM_LOAD16_BYTE( "6-1_cpu_dn_606.ic8",  0x00001, 0x20000, CRC(07669458) SHA1(c5dcf72eba5e345228ee3f9e0228cba526e1156a) )
+
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD 6/1 board, address decoder
+	ROM_LOAD( "6-1_cpu_630_gal16v8.ic7", 0x000, 0x117, CRC(d4d95305) SHA1(c22d027f9b3720c1c91aa03d430ce75624c73012) )
 
 	ROM_REGION( 0x10000, "mod1", 0 ) // on MOD 1/2 board
 	ROM_LOAD( "1-4_snd_dn_101.ic12", 0x00000, 0x10000, CRC(0b82c205) SHA1(0be243b19693c54914eccefbf6a8b8b513eec299) )
@@ -969,7 +990,6 @@ ROM_START( drgninjam )
 
 	ROM_REGION( 0xc00, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "6-1_cpu_604_gal16v8.ic13", 0x000, 0x117, NO_DUMP )
-	ROM_LOAD( "6-1_cpu_630_gal16v8.ic7",  0x200, 0x117, CRC(d4d95305) SHA1(c22d027f9b3720c1c91aa03d430ce75624c73012) )
 	ROM_LOAD( "4-3_p0403_pal16r8a.ic29",  0x400, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
 	ROM_LOAD( "4-3-a_p0403.ic29",         0x600, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
 	ROM_LOAD( "4-2-b_403_gal16v8.ic29",   0x800, 0x117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
@@ -982,6 +1002,9 @@ ROM_START( ffantasym )
 	ROM_LOAD16_BYTE( "ff_6-1_5fa_606.ic8",  0x00001, 0x10000, CRC(94fa4a64) SHA1(fa1405144fc525debd1b62f78b5434cf7670e1cb) )
 	ROM_LOAD16_BYTE( "ff_6-1_5fa_602.ic20", 0x20000, 0x10000, CRC(68d50c5d) SHA1(d4a96c9ecb565c3c84ca76537492101264007cc1) )
 	ROM_LOAD16_BYTE( "ff_6-1_5fa_605.ic11", 0x20001, 0x10000, CRC(dee5475e) SHA1(57a063834dc2fe97f4372eee06114f873a372786) )
+
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD 6/1 board, address decoder
+	ROM_LOAD( "ff_6-1_635_gal16v8.ic7", 0x000, 0x117, CRC(e23c6566) SHA1(2f2455246ff3478649560815a7b700cba64cdf71) )
 
 	ROM_REGION( 0x10000, "mod1", 0 ) // on MOD 1/2 board
 	ROM_LOAD( "ff_1-5_5fa_101.ic12", 0x00000, 0x10000, CRC(891bc223) SHA1(737248ea23c42076da9ce6c4abb9506f396892a0) )
@@ -1023,7 +1046,6 @@ ROM_START( ffantasym )
 
 	ROM_REGION( 0x1000, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "ff_6-1_604_gal16v8.ic13",      0x000, 0x117, NO_DUMP )
-	ROM_LOAD( "ff_6-1_635_gal16v8.ic7",       0x200, 0x117, CRC(e23c6566) SHA1(2f2455246ff3478649560815a7b700cba64cdf71) )
 	ROM_LOAD( "ff_4-3_p0403_pal16r8a.ic29",   0x400, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
 	ROM_LOAD( "ff_4-3-a_p0402_pal16r8a.ic29", 0x600, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
 	ROM_LOAD( "ff_4-3-b_p0403_pal16r8a.ic29", 0x800, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
@@ -1038,6 +1060,9 @@ ROM_START( secretagm )
 	ROM_LOAD16_BYTE( "mod_6-1_ag_606.ic8",  0x00001, 0x10000, CRC(94dfe5a1) SHA1(01a4c25fa883b0a4bea5d8555e38eb40c302b6d5) )
 	ROM_LOAD16_BYTE( "mod_6-1_ag_602.ic20", 0x20000, 0x10000, CRC(bc67dfa0) SHA1(0e32ab1ef9008e95c2e0b8a6916766b255681987) )
 	ROM_LOAD16_BYTE( "mod_6-1_ag_605.ic11", 0x20001, 0x10000, CRC(ba149ce8) SHA1(6c405a670983a5c3b5c98248298924b87c350274) )
+
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD 6/1 board, address decoder
+	ROM_LOAD( "mod_6-1_637_gal16v8.ic7", 0x000, 0x117, CRC(c621d812) SHA1(fef3a6cdce3e42f9c6e8ad4590a1c6491f247c60) )
 
 	ROM_REGION( 0x10000, "mod1", 0 ) // on MOD 1/2 board
 	ROM_LOAD( "mod_1-2_ag_110.ic12", 0x00000, 0x10000, CRC(7446d17e) SHA1(be0c2c5359af20e17f76c0a5ea59de9357735ab8) )
@@ -1079,7 +1104,6 @@ ROM_START( secretagm )
 
 	ROM_REGION( 0x1000, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_6-1_604_gal16v8.ic13",      0x000, 0x117, NO_DUMP )
-	ROM_LOAD( "mod_6-1_637_gal16v8.ic7",       0x200, 0x117, CRC(c621d812) SHA1(fef3a6cdce3e42f9c6e8ad4590a1c6491f247c60) )
 	ROM_LOAD( "mod_4-3_0_10403_pal16r8a.ic29", 0x400, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
 	ROM_LOAD( "mod_4-3_a_p0403_pal16r8.ic29",  0x600, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
 	ROM_LOAD( "mod_4-3_b_403_pal16r8.ic29",    0x800, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )

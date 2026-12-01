@@ -41,6 +41,7 @@
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod4.h"
 #include "../gaelco/gaelco_ms_mod51.h"
+#include "../gaelco/gaelco_ms_mod61.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -61,9 +62,10 @@ public:
 		m_mod4_tx(*this, "mod4_tx"),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
+		m_mod6(*this, "mod6"),
 		m_screen(*this, "screen"),
 		m_gfxdecode(*this, "gfxdecode"),
-		m_spriteram(*this, "spriteram")
+		m_spriteram(*this, "spriteram", 0x400, ENDIANNESS_BIG)
 	{ }
 
 	void lastduelm(machine_config &config) ATTR_COLD;
@@ -78,10 +80,11 @@ private:
 	required_device<gaelco_ms_mod4_device> m_mod4_tx;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<screen_device> m_screen;
 	required_device<gfxdecode_device> m_gfxdecode;
 
-	required_shared_ptr<u16> m_spriteram;
+	memory_share_creator<u16> m_spriteram;
 
 	u8 m_scroll[3][4]{}; // fg, bg and text boards: x low, x high, y low, y high
 
@@ -92,10 +95,8 @@ private:
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 	void vblank_irq(int state);
-	u16 irq_ack_r();
-	void irq_ack_w(u16 data);
 
-	void main_map(address_map &map) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
 
@@ -159,39 +160,48 @@ void lastduel_ms_state::vblank_irq(int state)
 		m_maincpu->set_input_line(4, ASSERT_LINE);
 }
 
-u16 lastduel_ms_state::irq_ack_r()
+
+void lastduel_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	if (!machine().side_effects_disabled())
-		m_maincpu->set_input_line(4, CLEAR_LINE);
+	switch (select)
+	{
+	case 0x8: // MOD 21/1 palette
+		space.install_readwrite_handler(start, start + 0x3ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
+		space.install_readwrite_handler(start + 0x400, start + 0x7ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
+		break;
 
-	return 0xffff;
-}
+	case 0x9: // MOD 51 sprite list
+		space.install_ram(start, start + 0x3ff, m_spriteram.target());
+		break;
 
-void lastduel_ms_state::irq_ack_w(u16 data)
-{
-	m_maincpu->set_input_line(4, CLEAR_LINE);
-}
+	case 0xb: // text MOD 4 board
+		space.install_readwrite_handler(start, end,
+				read16sm_delegate(*m_mod4_tx, FUNC(gaelco_ms_mod4_device::vram_r)), write16s_delegate(*m_mod4_tx, FUNC(gaelco_ms_mod4_device::vram_w)));
+		break;
 
+	case 0xc: // foreground and background MOD 4 boards, their scroll registers at 0x800
+	case 0xd:
+	{
+		unsigned const which = select - 0xc;
+		space.install_readwrite_handler(start, start + 0x3ff,
+				read8sm_delegate(*m_mod4[which], FUNC(gaelco_ms_mod4_device::vram8_r)), write8sm_delegate(*m_mod4[which], FUNC(gaelco_ms_mod4_device::vram8_w)));
+		space.install_write_handler(start + 0x800, start + 0x803,
+				write8sm_delegate(*this, [this, which] (offs_t offset, u8 data) { m_scroll[which][offset] = data; }, "scroll_w"));
+		break;
+	}
 
-void lastduel_ms_state::main_map(address_map &map)
-{
-	map(0x000000, 0x05ffff).rom();
-	map(0x800000, 0x8003ff).ram().share(m_spriteram);
-	map(0x801000, 0x8013ff).rw(m_mod4[0], FUNC(gaelco_ms_mod4_device::vram8_r), FUNC(gaelco_ms_mod4_device::vram8_w));
-	map(0x801800, 0x801803).lw8(NAME([this] (offs_t offset, u8 data) { m_scroll[0][offset] = data; }));
-	map(0x802000, 0x8023ff).rw(m_mod4[1], FUNC(gaelco_ms_mod4_device::vram8_r), FUNC(gaelco_ms_mod4_device::vram8_w));
-	map(0x802800, 0x802803).lw8(NAME([this] (offs_t offset, u8 data) { m_scroll[1][offset] = data; }));
-	map(0x803000, 0x80300f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
-	map(0xfc0000, 0xfc0fff).ram(); // sprite RAM of the original game, copied to the sprite board
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it (the
-	// program also writes the video control register of the original game there once)
-	map(0xfc8000, 0xfc8fff).rw(FUNC(lastduel_ms_state::irq_ack_r), FUNC(lastduel_ms_state::irq_ack_w));
-	map(0xfcc000, 0xfccfff).rw(m_mod4_tx, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0xfcd000, 0xfcd003).lw8(NAME([this] (offs_t offset, u8 data) { m_scroll[2][offset] = data; }));
-	map(0xfd0000, 0xfd7fff).ram(); // tile maps of the original game, copied to the MOD 4 boards
-	map(0xfd8000, 0xfd83ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0xfd8400, 0xfd87ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
-	map(0xfe0000, 0xffffff).ram();
+	case 0xe: // text MOD 4 board scroll registers
+		space.install_write_handler(start, start + 0x003,
+				write8sm_delegate(*this, [this] (offs_t offset, u8 data) { m_scroll[2][offset] = data; }, "tx_scroll_w"));
+		break;
+
+	case 0xf: // MOD 1, A1-A3
+		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
+				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
+		break;
+	}
 }
 
 
@@ -268,7 +278,15 @@ void lastduel_ms_state::lastduelm(machine_config &config)
 {
 	// basic machine hardware
 	M68000(config, m_maincpu, 20_MHz_XTAL / 2); // divisor unknown
-	m_maincpu->set_addrmap(AS_PROGRAM, &lastduel_ms_state::main_map);
+
+	GAELCO_MS_MOD61_DECODER(config, m_mod6);
+	m_mod6->set_space(m_maincpu, AS_PROGRAM);
+	m_mod6->set_rom("maincpu");
+	m_mod6->set_eproms(5, 0x00000, 0x20000);
+	m_mod6->set_eproms(6, 0x20000, 0x20000);
+	m_mod6->set_eproms(4, 0x40000, 0x20000);
+	m_mod6->set_install_callback(FUNC(lastduel_ms_state::mod6_install));
+	m_mod6->irq_ack().set_inputline(m_maincpu, 4, CLEAR_LINE);
 
 	// video hardware
 	SCREEN(config, m_screen);
@@ -340,6 +358,9 @@ ROM_START( lastduelm )
 	ROM_LOAD16_BYTE( "mod_6-1_ld_601.ic26",   0x40000, 0x10000, CRC(429fb964) SHA1(78769b05e62c190d846dd08214427d1abbbe2bba) )
 	ROM_LOAD16_BYTE( "mod_6-1_ld_604.ic25",   0x40001, 0x10000, CRC(6697615f) SHA1(c977d78f1d89034c0cb7f2f7e922a4d8f334fc70) )
 
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD 6/1 board, address decoder
+	ROM_LOAD( "mod_6-1_629_gal16v8.ic7", 0x000, 0x117, CRC(54b87ae5) SHA1(846bcf25d3e327f96120bd7346dd5dcae0d9a07d) )
+
 	ROM_REGION( 0x10000, "mod1", 0 ) // on MOD 1 board
 	ROM_LOAD( "mod_1_ld_101.ic12",            0x00000, 0x10000, CRC(6bc487c9) SHA1(23e757356894ec2ba5308c9fc9e27bb1e2fd8cad) )
 
@@ -374,7 +395,6 @@ ROM_START( lastduelm )
 
 	ROM_REGION( 0x0200, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_6-1_604_gal16v8.ic13",     0x00000, 0x00117, CRC(8b725626) SHA1(69caeaf3681452e6743605aa05cc5651eabaca3b) )
-	ROM_LOAD( "mod_6-1_629_gal16v8.ic7",      0x00000, 0x00117, CRC(54b87ae5) SHA1(846bcf25d3e327f96120bd7346dd5dcae0d9a07d) )
 	ROM_LOAD( "mod_4-2_403_gal16v8.ic29",     0x00000, 0x00104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) ) // Same as IC29 on MOD 4/3-A
 	ROM_LOAD( "mod_4-3_a_p0403_pal16r8.ic29", 0x00000, 0x00104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) ) // Same as IC29 on MOD 4/2
 	ROM_LOAD( "mod_4-3_b_403_gal16v8.ic29",   0x00000, 0x00117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )

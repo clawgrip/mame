@@ -39,6 +39,7 @@
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod4.h"
 #include "../gaelco/gaelco_ms_mod51.h"
+#include "../gaelco/gaelco_ms_mod61.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -59,9 +60,10 @@ public:
 		m_mod4_tx(*this, "mod4_tx"),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
+		m_mod6(*this, "mod6"),
 		m_screen(*this, "screen"),
 		m_gfxdecode(*this, "gfxdecode"),
-		m_spriteram(*this, "spriteram")
+		m_spriteram(*this, "spriteram", 0x400, ENDIANNESS_BIG)
 	{ }
 
 	void cabalm(machine_config &config) ATTR_COLD;
@@ -76,10 +78,11 @@ private:
 	required_device<gaelco_ms_mod4_device> m_mod4_tx;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<screen_device> m_screen;
 	required_device<gfxdecode_device> m_gfxdecode;
 
-	required_shared_ptr<u16> m_spriteram;
+	memory_share_creator<u16> m_spriteram;
 
 	u8 m_scroll[2][2]{}; // background and text boards
 
@@ -88,10 +91,8 @@ private:
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 	void vblank_irq(int state);
-	u16 irq_ack_r();
-	void irq_ack_w(u16 data);
 
-	void main_map(address_map &map) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
 
@@ -140,38 +141,41 @@ void cabal_ms_state::vblank_irq(int state)
 		m_maincpu->set_input_line(4, ASSERT_LINE);
 }
 
-u16 cabal_ms_state::irq_ack_r()
+
+void cabal_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	if (!machine().side_effects_disabled())
-		m_maincpu->set_input_line(4, CLEAR_LINE);
+	switch (select)
+	{
+	case 0x8: // MOD 21/1 palette
+		space.install_readwrite_handler(start, start + 0x3ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
+		space.install_readwrite_handler(start + 0x400, start + 0x7ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
+		break;
 
-	return 0xffff;
-}
+	case 0x9: // MOD 51 sprite list
+		space.install_ram(start, start + 0x3ff, m_spriteram.target());
+		break;
 
-void cabal_ms_state::irq_ack_w(u16 data)
-{
-	m_maincpu->set_input_line(4, CLEAR_LINE);
-}
+	case 0xb: // text and background MOD 4 boards, their scroll registers at 0x800
+	case 0xc:
+	{
+		unsigned const which = (select == 0xb) ? 1 : 0;
+		gaelco_ms_mod4_device &board = which ? *m_mod4_tx : *m_mod4_bg;
+		space.install_readwrite_handler(start, start + 0x7ff,
+				read16sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram_r)), write16s_delegate(board, FUNC(gaelco_ms_mod4_device::vram_w)));
+		space.install_write_handler(start + 0x800, start + 0x803,
+				write8sm_delegate(*this, [this, which] (offs_t offset, u8 data) { m_scroll[which][offset] = data; }, "scroll_w"), 0xff00);
+		break;
+	}
 
-
-void cabal_ms_state::main_map(address_map &map)
-{
-	// the program runs the attract demo only if the word at 0x3fff0 isn't 0 (erased EPROM area in the
-	// original game), nothing is fitted there
-	map.unmap_value_high();
-
-	map(0x000000, 0x02ffff).rom();
-	map(0x040000, 0x043fff).ram();
-	map(0x046000, 0x0463ff).ram().share(m_spriteram);
-	map(0x060000, 0x0607ff).rw(m_mod4_tx, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x060800, 0x060803).umask16(0xff00).lw8(NAME([this] (offs_t offset, u8 data) { m_scroll[1][offset] = data; }));
-	map(0x080000, 0x0807ff).rw(m_mod4_bg, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x080800, 0x080803).umask16(0xff00).lw8(NAME([this] (offs_t offset, u8 data) { m_scroll[0][offset] = data; }));
-	map(0x0a0000, 0x0a000f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it
-	map(0x0c0000, 0x0c0fff).rw(FUNC(cabal_ms_state::irq_ack_r), FUNC(cabal_ms_state::irq_ack_w));
-	map(0x0e0000, 0x0e03ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0x0e0400, 0x0e07ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
+	// MOD 1, A1-A3; it also answers at 0x3fff0, where the program wants a word other than 0 (an erased EPROM
+	// area in the original game) to run the attract demo
+	case 0xf:
+		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
+				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
+		break;
+	}
 }
 
 
@@ -256,7 +260,15 @@ void cabal_ms_state::cabalm(machine_config &config)
 {
 	// basic machine hardware
 	M68000(config, m_maincpu, 20_MHz_XTAL / 2); // divisor unknown
-	m_maincpu->set_addrmap(AS_PROGRAM, &cabal_ms_state::main_map);
+
+	GAELCO_MS_MOD61_DECODER(config, m_mod6);
+	m_mod6->set_space(m_maincpu, AS_PROGRAM);
+	m_mod6->set_rom("maincpu");
+	m_mod6->set_eproms(5, 0x00000, 0x10000);
+	m_mod6->set_eproms(6, 0x10000, 0x10000);
+	m_mod6->set_eproms(4, 0x20000, 0x10000);
+	m_mod6->set_install_callback(FUNC(cabal_ms_state::mod6_install));
+	m_mod6->irq_ack().set_inputline(m_maincpu, 4, CLEAR_LINE);
 
 	// video hardware
 	SCREEN(config, m_screen);
@@ -315,6 +327,9 @@ ROM_START( cabalm )
 	ROM_LOAD16_BYTE( "mod_6-1_ca_301.ic26",   0x20000, 0x08000, CRC(6c5bd9dd) SHA1(fa69a567990d9dfb6a79e2b16fde1ce1626250ea) )
 	ROM_LOAD16_BYTE( "mod_6-1_ca_304.ic25",   0x20001, 0x08000, CRC(f9d7a8a2) SHA1(c425fa5e69fef4eefeaf597f95acc3a249705863) )
 
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD 6/1 board, address decoder
+	ROM_LOAD( "mod_6-1_632_gal16v8.ic7", 0x000, 0x117, CRC(6d65afb6) SHA1(b806396c2a71f5549705c24c778157857d0be4f6) )
+
 	ROM_REGION( 0x10000, "mod1", 0 ) // on MOD 1/4 board
 	ROM_LOAD( "mod_1-4_ca_101.ic12",          0x00000, 0x10000, CRC(1189d0ce) SHA1(a992006377c3b0c952337a2331d437458027bba4) )
 
@@ -343,7 +358,6 @@ ROM_START( cabalm )
 
 	ROM_REGION( 0x200, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_6-1_605_gal16v8.ic13",     0x00000, 0x00117, CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) )
-	ROM_LOAD( "mod_6-1_632_gal16v8.ic7",      0x00000, 0x00117, CRC(6d65afb6) SHA1(b806396c2a71f5549705c24c778157857d0be4f6) )
 	ROM_LOAD( "mod_4-2a_p0403_pal16r8a.ic19", 0x00000, 0x00104, CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) )
 	ROM_LOAD( "mod_4-3_403_gal16v8.ic29",     0x00000, 0x00117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
 	ROM_LOAD( "mod_51-3_502_gal16v8.ic46",    0x00000, 0x00104, NO_DUMP )

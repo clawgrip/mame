@@ -33,6 +33,7 @@
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod4.h"
 #include "../gaelco/gaelco_ms_mod51.h"
+#include "../gaelco/gaelco_ms_mod61.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -52,9 +53,10 @@ public:
 		m_mod4(*this, "mod4"),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
+		m_mod6(*this, "mod6"),
 		m_gfxdecode(*this, "gfxdecode"),
-		m_scrollram(*this, "scrollram"),
-		m_spriteram(*this, "spriteram")
+		m_scrollram(*this, "scrollram", 0x1000, ENDIANNESS_BIG),
+		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
 	{ }
 
 	void pspikesm(machine_config &config) ATTR_COLD;
@@ -68,10 +70,11 @@ private:
 	required_device<gaelco_ms_mod4_device> m_mod4;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<gfxdecode_device> m_gfxdecode;
 
-	required_shared_ptr<uint16_t> m_scrollram;
-	required_shared_ptr<uint16_t> m_spriteram;
+	memory_share_creator<u16> m_scrollram;
+	memory_share_creator<u16> m_spriteram;
 
 	uint8_t m_gfxbank = 0;
 	u8 m_scrolly = 0;
@@ -80,11 +83,9 @@ private:
 	void gfxbank_scrolly_w(offs_t offset, u16 data, u16 mem_mask = ~0);
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	u16 irq_ack_r();
-	void irq_ack_w(u16 data);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
-	void main_map(address_map &map) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
 
@@ -140,36 +141,36 @@ void pspikes_ms_state::machine_start()
 }
 
 
-u16 pspikes_ms_state::irq_ack_r()
+void pspikes_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	if (!machine().side_effects_disabled())
-		m_maincpu->set_input_line(1, CLEAR_LINE);
+	switch (select)
+	{
+	case 0x8: // MOD 21/1 palette
+		space.install_readwrite_handler(start, start + 0x3ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
+		space.install_readwrite_handler(start + 0x400, start + 0x7ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
+		break;
 
-	return 0xffff;
-}
+	case 0x9: // MOD 51 sprite list
+		space.install_ram(start, start + 0x7ff, m_spriteram.target());
+		break;
 
-void pspikes_ms_state::irq_ack_w(u16 data)
-{
-	m_maincpu->set_input_line(1, CLEAR_LINE);
-}
+	case 0xb: // MOD 4 board
+		space.install_readwrite_handler(start, end,
+				read16sm_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::vram_r)), write16s_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::vram_w)));
+		break;
 
+	case 0xc: // line scroll RAM, tile bank and Y scroll
+		space.install_ram(start, end, m_scrollram.target());
+		space.install_write_handler(start + 0x200, start + 0x201, write16s_delegate(*this, FUNC(pspikes_ms_state::gfxbank_scrolly_w)));
+		break;
 
-void pspikes_ms_state::main_map(address_map &map)
-{
-	map(0x000000, 0x03ffff).rom();
-	map(0x100000, 0x10ffff).ram();
-	map(0x200000, 0x203fff).ram(); // leftover from original sprite system?
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it
-	map(0xc40000, 0xc40fff).rw(FUNC(pspikes_ms_state::irq_ack_r), FUNC(pspikes_ms_state::irq_ack_w));
-	map(0xff8000, 0xff8fff).rw(m_mod4, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0xffc000, 0xffc7ff).ram().share(m_spriteram);
-	map(0xffd000, 0xffdfff).ram().share(m_scrollram);
-	map(0xffd200, 0xffd201).w(FUNC(pspikes_ms_state::gfxbank_scrolly_w));
-	map(0xffe000, 0xffe3ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0xffe400, 0xffe7ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
-	map(0xffe800, 0xffefff).ram(); // only initialized at start?
-	map(0xfff000, 0xfff00f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
-	//map(0xfff400, 0xfff403).nopw(); // leftover of the original chips
+	case 0xf: // MOD 1, A1-A3
+		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
+				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
+		break;
+	}
 }
 
 
@@ -239,8 +240,14 @@ void pspikes_ms_state::pspikesm(machine_config &config)
 {
 	// basic machine hardware
 	M68000(config, m_maincpu, 20_MHz_XTAL / 2); // divisor unknown
-	m_maincpu->set_addrmap(AS_PROGRAM, &pspikes_ms_state::main_map);
 	m_maincpu->set_vblank_int("screen", FUNC(pspikes_ms_state::irq1_line_assert));
+
+	GAELCO_MS_MOD61_DECODER(config, m_mod6);
+	m_mod6->set_space(m_maincpu, AS_PROGRAM);
+	m_mod6->set_rom("maincpu");
+	m_mod6->set_eproms(5, 0x00000, 0x40000);
+	m_mod6->set_install_callback(FUNC(pspikes_ms_state::mod6_install));
+	m_mod6->irq_ack().set_inputline(m_maincpu, 1, CLEAR_LINE);
 
 	// video hardware
 	screen_device &screen(SCREEN(config, "screen"));
@@ -286,6 +293,9 @@ ROM_START( pspikesm )
 	ROM_LOAD16_BYTE( "mod_6-1_ps_617.ic17", 0x00000, 0x20000, CRC(e963c91d) SHA1(f3e5e2243d1ae5c0cbc0fa55bec099a4048c2776) )
 	ROM_LOAD16_BYTE( "mod_6-1_ps_608.ic8",  0x00001, 0x20000, CRC(a6ef3123) SHA1(b2e31a1f4182b324065d06feef96f63ebcfa9daf) )
 
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD 6/1 board, address decoder
+	ROM_LOAD( "mod_6-1_649_gal16v8.ic7", 0x000, 0x117, CRC(694077a9) SHA1(e138070aa2c63ae2e103bf1451b7a1885b5fe3da) )
+
 	ROM_REGION( 0x10000, "mod1", 0 ) // on MOD 1/4 board
 	ROM_LOAD( "mod_1-4_ps_101.ic12",        0x00000, 0x10000, CRC(2f6f7f94) SHA1(49ba5b97807b9488ab485f67ca37795935b8bed0) )
 
@@ -322,7 +332,6 @@ ROM_START( pspikesm )
 
 	ROM_REGION( 0x1000, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_6-1_606_gal16v8.ic13",   0x00000, 0x00117, CRC(6fc7e412) SHA1(b9512d597bb9cec765b8caf26a51e7e4ed5d07b3) )
-	ROM_LOAD( "mod_6-1_649_gal16v8.ic7",    0x00000, 0x00117, CRC(694077a9) SHA1(e138070aa2c63ae2e103bf1451b7a1885b5fe3da) )
 	ROM_LOAD( "mod_4-3_p0403_pal16r8.ic29", 0x00000, 0x00104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
 	ROM_LOAD( "mod_51-1_503_gal16v8.ic46",  0x00000, 0x00117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
 	ROM_LOAD( "mod_5-1_5149_gal16v8.ic9",   0x00000, 0x00117, CRC(86f8b803) SHA1(8dc5117344c95a81ec6f856e5063f521dc428f19) )

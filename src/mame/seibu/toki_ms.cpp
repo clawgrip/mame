@@ -256,6 +256,7 @@ IC46->PAL16V8H 74LS393N 74LS368AP 74LS377B1|U||    |   |                        
 #include "../gaelco/gaelco_ms_mod1.h"
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod51.h"
+#include "../gaelco/gaelco_ms_mod61.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -275,13 +276,14 @@ public:
 		, m_mod1(*this, "mod1")
 		, m_mod21(*this, "mod21")
 		, m_mod51(*this, "mod51")
+		, m_mod6(*this, "mod6")
 		, m_screen(*this, "screen")
 		, m_gfxdecode(*this, "gfxdecode")
-		, m_bk1vram(*this, "bk1vram")
-		, m_bk2vram(*this, "bk2vram")
-		, m_vram(*this, "vram")
-		, m_spriteram(*this, "spriteram")
-		, m_scrollram(*this, "scrollram")
+		, m_bk1vram(*this, "bk1vram", 0x800, ENDIANNESS_BIG)
+		, m_bk2vram(*this, "bk2vram", 0x800, ENDIANNESS_BIG)
+		, m_vram(*this, "vram", 0x800, ENDIANNESS_BIG)
+		, m_spriteram(*this, "spriteram", 0x400, ENDIANNESS_BIG)
+		, m_scrollram(*this, "scrollram", 0x10, ENDIANNESS_BIG)
 	{ }
 
 	void tokim(machine_config &config) ATTR_COLD;
@@ -292,14 +294,15 @@ private:
 	required_device<gaelco_ms_mod1_adpcm_device> m_mod1;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<screen_device> m_screen;
 
 	required_device<gfxdecode_device> m_gfxdecode;
-	required_shared_ptr<u16> m_bk1vram;
-	required_shared_ptr<u16> m_bk2vram;
-	required_shared_ptr<u16> m_vram;
-	required_shared_ptr<u16> m_spriteram;
-	required_shared_ptr<u16> m_scrollram;
+	memory_share_creator<u16> m_bk1vram;
+	memory_share_creator<u16> m_bk2vram;
+	memory_share_creator<u16> m_vram;
+	memory_share_creator<u16> m_spriteram;
+	memory_share_creator<u16> m_scrollram;
 
 	virtual void video_start() override ATTR_COLD;
 
@@ -308,8 +311,6 @@ private:
 	TILE_GET_INFO_MEMBER(get_tile_info);
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	u16 irq_ack_r();
-	void irq_ack_w(u16 data);
 	void bk1vram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
 	void bk2vram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
 	void vram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
@@ -320,6 +321,7 @@ private:
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void tokim_map(address_map &map) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 
 	void descramble_16x16tiles(uint8_t* src, int len);
 };
@@ -419,34 +421,47 @@ void toki_ms_state::vram_w(offs_t offset, u16 data, u16 mem_mask)
 	m_tx_tilemap->mark_tile_dirty(offset);
 }
 
-u16 toki_ms_state::irq_ack_r()
-{
-	if (!machine().side_effects_disabled())
-		m_maincpu->set_input_line(1, CLEAR_LINE);
-
-	return 0xffff;
-}
-
-void toki_ms_state::irq_ack_w(u16 data)
-{
-	m_maincpu->set_input_line(1, CLEAR_LINE);
-}
-
 void toki_ms_state::tokim_map(address_map &map)
 {
-	map(0x000000, 0x05ffff).rom();
-	map(0x060000, 0x06dfff).ram();
-	map(0x06e800, 0x06efff).ram().w(FUNC(toki_ms_state::bk1vram_w)).share("bk1vram");
-	map(0x06f000, 0x06f7ff).ram().w(FUNC(toki_ms_state::bk2vram_w)).share("bk2vram");
-	map(0x06f800, 0x06ffff).ram().w(FUNC(toki_ms_state::vram_w)).share("vram");
-	map(0x070000, 0x0703ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0x070400, 0x0707ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
-	map(0x071000, 0x0713ff).ram().share("spriteram");
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it
-	map(0x072000, 0x072fff).rw(FUNC(toki_ms_state::irq_ack_r), FUNC(toki_ms_state::irq_ack_w));
-	map(0x073000, 0x07300f).ram().share("scrollram");
 	map(0x0a0000, 0x0a005f).nopw(); // scrollram left-over?
-	map(0x0c0000, 0x0c000f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
+}
+
+void toki_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
+{
+	switch (select)
+	{
+	case 0x8: // MOD 21/1 palette
+		space.install_readwrite_handler(start, start + 0x3ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
+		space.install_readwrite_handler(start + 0x400, start + 0x7ff,
+				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
+		break;
+
+	case 0x9: // MOD 51 sprite list
+		space.install_ram(start, start + 0x3ff, m_spriteram.target());
+		break;
+
+	case 0xa: // scroll registers
+		space.install_ram(start, start + 0x00f, m_scrollram.target());
+		break;
+
+	case 0xb: // second background and text layers
+		space.install_rom(start, start + 0x7ff, m_bk2vram.target());
+		space.install_write_handler(start, start + 0x7ff, write16s_delegate(*this, FUNC(toki_ms_state::bk2vram_w)));
+		space.install_rom(start + 0x800, start + 0xfff, m_vram.target());
+		space.install_write_handler(start + 0x800, start + 0xfff, write16s_delegate(*this, FUNC(toki_ms_state::vram_w)));
+		break;
+
+	case 0xc: // first background layer
+		space.install_rom(start + 0x800, start + 0xfff, m_bk1vram.target());
+		space.install_write_handler(start + 0x800, start + 0xfff, write16s_delegate(*this, FUNC(toki_ms_state::bk1vram_w)));
+		break;
+
+	case 0xf: // MOD 1, A1-A3
+		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
+				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
+		break;
+	}
 }
 
 static INPUT_PORTS_START( tokim )
@@ -543,6 +558,15 @@ void toki_ms_state::tokim(machine_config &config)
 	m_maincpu->set_addrmap(AS_PROGRAM, &toki_ms_state::tokim_map);
 	m_maincpu->set_vblank_int("screen", FUNC(toki_ms_state::irq1_line_assert));
 
+	GAELCO_MS_MOD61_DECODER(config, m_mod6);
+	m_mod6->set_space(m_maincpu, AS_PROGRAM);
+	m_mod6->set_rom("maincpu");
+	m_mod6->set_eproms(5, 0x00000, 0x20000);
+	m_mod6->set_eproms(6, 0x20000, 0x20000);
+	m_mod6->set_eproms(4, 0x40000, 0x20000);
+	m_mod6->set_install_callback(FUNC(toki_ms_state::mod6_install));
+	m_mod6->irq_ack().set_inputline(m_maincpu, 1, CLEAR_LINE);
+
 	// video hardware
 	SCREEN(config, m_screen);
 	m_screen->set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 16, 240); // MOD 21/1 PROMs 201 and 202
@@ -580,6 +604,9 @@ ROM_START( tokim )
 	ROM_LOAD16_BYTE( "6_tk_602.ic20",  0x020000, 0x010000, CRC(71234409) SHA1(9d476ddde30b9f9ca80578a2d3ca5b94da6ee2f0) )
 	ROM_LOAD16_BYTE( "6_tk_604.ic25",  0x040001, 0x010000, CRC(9879fde6) SHA1(79f8020bbc8e1545466bd12c81117f736c985afe) )
 	ROM_LOAD16_BYTE( "6_tk_601.ic26",  0x040000, 0x010000, CRC(9810f8f0) SHA1(5a3fa4599058a3ff3a97d20764005e6d530187f8) )
+
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD 6/1 board, address decoder
+	ROM_LOAD( "6_640_palce16v8h-25pc.ic7", 0x000, 0x117, CRC(892d6c83) SHA1(c9a2eefcc082d45f3352741e716d4fcbbae8be5b) )
 
 	ROM_REGION( 0x010000, "mod1", 0 )    // Z80 code
 	ROM_LOAD( "1_tk_101.c19", 0x000000, 0x10000, CRC(a447a394) SHA1(ccaa6aca5c2afc7c05035cb551b8368b18188dd6) )
@@ -635,7 +662,6 @@ ROM_START( tokim )
 	ROM_LOAD( "5_5140_palce16v8h-25pc.ic9",  0x000, 0x117, CRC(5268473b) SHA1(44a454f6f77ff877b0a75ba3ad93240f1072e7a2) )
 	ROM_LOAD( "5_5240_palce16v8h-25pc.ic8",  0x000, 0x117, CRC(8bda1d44) SHA1(9ca1c44286d0f467fdc8bba97189dd64998fe5cb) )
 	ROM_LOAD( "6_604_gal16v8-20hb1.ic13",    0x000, 0x117, NO_DUMP )
-	ROM_LOAD( "6_640_palce16v8h-25pc.ic7",   0x000, 0x117, CRC(892d6c83) SHA1(c9a2eefcc082d45f3352741e716d4fcbbae8be5b) )
 	ROM_LOAD( "7_7140_gal20v8-20hb1.ic7",    0x000, 0x157, CRC(c61d776f) SHA1(852d62126d0548d1a5b90c2f945d07877c54ebcd) )
 	ROM_LOAD( "7_7240_gal20v8-20hb1.ic54",   0x000, 0x157, CRC(ca393ed5) SHA1(8ba8b85b1bf415f2f7ad3c75de271c8013254c7f) )
 	ROM_LOAD( "7_7340_palce16v8h-25pc.ic55", 0x000, 0x117, CRC(14ac5a3d) SHA1(92763d15f15f1f2ccc47342c17dc9c105c9212f4) )

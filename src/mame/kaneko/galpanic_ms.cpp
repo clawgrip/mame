@@ -29,6 +29,7 @@
 #include "../gaelco/gaelco_ms_mod1.h"
 #include "../gaelco/gaelco_ms_mod4.h"
 #include "../gaelco/gaelco_ms_mod51.h"
+#include "../gaelco/gaelco_ms_mod61.h"
 #include "../gaelco/gaelco_ms_moda.h"
 
 #include "cpu/m68000/m68000.h"
@@ -49,14 +50,15 @@ public:
 		m_mod1(*this, "mod1"),
 		m_mod4(*this, "mod4"),
 		m_mod51(*this, "mod51"),
+		m_mod6(*this, "mod6"),
 		m_moda(*this, "moda"),
 		m_palette(*this, "palette"),
 		m_screen(*this, "screen"),
-		m_paletteram(*this, "palette"),
-		m_spriteram(*this, "spriteram"),
-		m_fg_ind8_pixram(*this, "fg_ind8ram"),
-		m_bg_rgb555_pixram(*this, "bg_rgb555ram"),
-		m_scrollram(*this, "scrollram"),
+		m_paletteram(*this, "palette", 0x1000, ENDIANNESS_BIG),
+		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG),
+		m_fg_ind8_pixram(*this, "fg_ind8ram", 0x20000, ENDIANNESS_BIG),
+		m_bg_rgb555_pixram(*this, "bg_rgb555ram", 0x20000, ENDIANNESS_BIG),
+		m_scrollram(*this, "scrollram", 0x800, ENDIANNESS_BIG),
 		m_gfxdecode(*this, "gfxdecode")
 	{ }
 
@@ -67,15 +69,16 @@ private:
 	required_device<gaelco_ms_mod1_adpcm_device> m_mod1;
 	required_device<gaelco_ms_mod4_device> m_mod4;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<gaelco_ms_moda_device> m_moda;
 	required_device<palette_device> m_palette;
 	required_device<screen_device> m_screen;
 
-	required_shared_ptr<uint16_t> m_paletteram;
-	required_shared_ptr<uint16_t> m_spriteram;
-	required_shared_ptr<uint16_t> m_fg_ind8_pixram;
-	required_shared_ptr<uint16_t> m_bg_rgb555_pixram;
-	required_shared_ptr<uint16_t> m_scrollram;
+	memory_share_creator<u16> m_paletteram;
+	memory_share_creator<u16> m_spriteram;
+	memory_share_creator<u16> m_fg_ind8_pixram;
+	memory_share_creator<u16> m_bg_rgb555_pixram;
+	memory_share_creator<u16> m_scrollram;
 	required_device<gfxdecode_device> m_gfxdecode;
 
 	virtual void machine_start() override ATTR_COLD;
@@ -83,69 +86,61 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	u16 irq_ack_r();
-	void irq_ack_w(u16 data);
 
 	uint32_t screen_update_backgrounds(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void newquiz_map(address_map &map) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
 
-u16 galspanic_ms_state::irq_ack_r()
-{
-	if (!machine().side_effects_disabled())
-		m_maincpu->set_input_line(6, CLEAR_LINE);
-
-	return 0xffff;
-}
-
-void galspanic_ms_state::irq_ack_w(u16 data)
-{
-	m_maincpu->set_input_line(6, CLEAR_LINE);
-}
-
-
-// lots of bad / leftover reads/writes from the original code in here
+// accesses of the original program to its hardware, which nothing answers here
 void galspanic_ms_state::newquiz_map(address_map &map)
 {
-	map(0x000000, 0x03ffff).rom();
+	map(0x581000, 0x581fff).noprw();
+	map(0x585000, 0x587fff).noprw();
+	map(0x680000, 0x68001f).noprw(); // view2 tilemap registers on the original
+	map(0x780000, 0x78001f).noprw();
+	map(0x900000, 0x900001).nopw();
+	map(0xa00000, 0xa00001).nopw();
+	map(0xe00012, 0xe00013).nopw();
+}
 
-	map(0x200000, 0x2fffff).rom().region("userx", 0); // reads from here, but what, if anything, maps here?
+void galspanic_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
+{
+	switch (select)
+	{
+	case 0x8: // palette
+		space.install_rom(start, end, m_paletteram.target());
+		space.install_write_handler(start, end, write16s_delegate(*m_palette, FUNC(palette_device::write16)));
+		break;
 
-	map(0x500000, 0x51ffff).ram().share("fg_ind8ram");
-	map(0x520000, 0x53ffff).ram().share("bg_rgb555ram");
+	case 0x9: // MOD 51 sprite list
+		space.install_ram(start, start + 0x7ff, m_spriteram.target());
+		break;
 
-	map(0x581000, 0x581fff).ram();
-	map(0x584000, 0x5847ff).rw(m_mod4, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w)); // was view2 tilemaps (moved from 0x580000 on original)
-	map(0x584800, 0x584fff).ram().share("scrollram");
-	map(0x585000, 0x58ffff).ram();
+	case 0xa: // COMP MOD-A frame buffers, the decoder gives them A12 and A13
+	case 0xc:
+		space.install_ram(start, end, &m_fg_ind8_pixram[((BIT(select, 2) << 16) | (start & 0xcfff) | (lines << 12)) >> 1]);
+		break;
 
-	map(0x600000, 0x600fff).ram().w(m_palette, FUNC(palette_device::write16)).share("palette");
+	case 0xd:
+	case 0xe:
+		space.install_ram(start, end, &m_bg_rgb555_pixram[((BIT(select, 1) << 16) | (start & 0xcfff) | (lines << 12)) >> 1]);
+		break;
 
-	map(0x680000, 0x68001f).ram(); // was view2 tilemap regs
+	case 0xb: // MOD 4 board
+		space.install_readwrite_handler(start, start + 0x7ff,
+				read16sm_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::vram_r)), write16s_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::vram_w)));
+		space.install_ram(start + 0x800, start + 0xfff, m_scrollram.target());
+		break;
 
-	map(0x700000, 0x700fff).ram().share("oldspriteram"); // original spriteram? - drawing from here results in corrupt / missing sprites
-
-	map(0x704000, 0x7047ff).ram().share("spriteram"); // bootleg uses this instead?
-
-	map(0x780000, 0x78001f).ram();
-
-	map(0x800000, 0x80000f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
-
-	// interrupt acknowledge: any access to the area the CPU board's decoder (IC7) selects for it
-	map(0x840000, 0x840fff).rw(FUNC(galspanic_ms_state::irq_ack_r), FUNC(galspanic_ms_state::irq_ack_w));
-
-	map(0x900000, 0x900001).ram();
-
-	map(0xa00000, 0xa00001).ram();
-
-	map(0xb00000, 0xbfffff).rom().region("user1", 0); // reads girl data here
-
-	map(0xc80000, 0xc8ffff).ram();
-
-	map(0xe00012, 0xe00013).ram();
+	case 0xf: // MOD 1, A1-A3
+		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
+				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
+		break;
+	}
 }
 
 
@@ -289,6 +284,15 @@ void galspanic_ms_state::newquiz(machine_config &config)
 	m_maincpu->set_addrmap(AS_PROGRAM, &galspanic_ms_state::newquiz_map);
 	m_maincpu->set_vblank_int("screen", FUNC(galspanic_ms_state::irq6_line_assert)); // changed from original
 
+	GAELCO_MS_MOD61_DECODER(config, m_mod6);
+	m_mod6->set_space(m_maincpu, AS_PROGRAM);
+	m_mod6->set_rom("maincpu");
+	m_mod6->set_eproms(5, 0x000000, 0x100000);
+	m_mod6->set_eproms(6, 0x100000, 0x080000);
+	m_mod6->set_eproms(4, 0x180000, 0x080000);
+	m_mod6->set_install_callback(FUNC(galspanic_ms_state::mod6_install));
+	m_mod6->irq_ack().set_inputline(m_maincpu, 6, CLEAR_LINE);
+
 	// video hardware
 	SCREEN(config, m_screen);
 	m_screen->set_raw(24_MHz_XTAL / 4, 385, 0, 256, 264, 0, 240);
@@ -328,23 +332,24 @@ void galspanic_ms_state::newquiz(machine_config &config)
 
 
 ROM_START( galpanicm )
-	ROM_REGION( 0x100000, "maincpu", 0 ) // yes, one ROM is 4x the size of the other, there is no data to interleave with the extra data, does it actually map anywhere?
+	ROM_REGION( 0x200000, "maincpu", 0 ) // on MOD-6M board
+	// one ROM is 4x the size of the other, the decoder gives them 1 MB but the program only uses the first 256 KB
 	ROM_LOAD16_BYTE( "cpu_ic17.bin",  0x000000, 0x80000, CRC(c65104e1) SHA1(189dde2a34b949bd1763d8ee0d74c86fead549b9) ) // AM27C040
 	ROM_LOAD16_BYTE( "cpu_ic8.bin",   0x000001, 0x20000, CRC(e2e201e5) SHA1(2a8257f66139178af951d701fd263144aacf2808) ) // AM27C010
+	// data at 0xb00000 (there is less girl data here than on the original Gals Panic sets, but no more spaces on this PCB and the ROM sizes are correct)
+	ROM_LOAD16_BYTE( "cpu_ic20.bin", 0x100000, 0x40000, CRC(8dc5595e) SHA1(408022c6f81fc5ab0c53647a8a16d909227c43a6) ) // AM27C020
+	ROM_LOAD16_BYTE( "cpu_ic11.bin", 0x100001, 0x40000, CRC(10967497) SHA1(65d1e5554f47a3f7a88fa1354035dff640faac2f) ) // AM27C020
+	ROM_LOAD16_BYTE( "cpu_ic26.bin", 0x180000, 0x40000, CRC(c7e2135b) SHA1(8cf0c21c9b64e48da458bc29cfb15e1a5189c551) ) //  D27C020
+	ROM_LOAD16_BYTE( "cpu_ic25.bin", 0x180001, 0x40000, CRC(406c2e3e) SHA1(ae229f01bdf0dea72a89c63b60f513a338fd8061) ) // AM27C020
+
+	ROM_REGION( 0x117, "mod6", 0 ) // on MOD-6M board, address decoder
+	ROM_LOAD( "cpu_647_gal16v8.ic7", 0x000, 0x117, CRC(f71d744b) SHA1(c44db82e424d0e36144dfc408e8a7e3d43fc8245) )
 
 	ROM_REGION( 0x10000, "mod1", 0 ) // Z80 code
 	ROM_LOAD( "snd_1.ic12", 0x000000, 0x10000, CRC(409e9233) SHA1(f13de7ddc00857c889250621ebccdae1b494cfd0) ) // TMS27C512
 
 	ROM_REGION( 0x20, "mod1:prom", 0 )
 	ROM_LOAD( "snd_p0115_74s288.ic20", 0x00, 0x20, CRC(50bba48d) SHA1(0d677a67d3c3faca49ea3fe372d2df6802daefb0) )
-
-	ROM_REGION16_BE( 0x100000, "userx", ROMREGION_ERASEFF ) // 68000 data @ 0x200000
-
-	ROM_REGION16_BE( 0x100000, "user1", 0 ) // 68000 data @ 0xb00000  (there is less girl data here than on the original Gals Panic sets, but no more spaces on this PCB and the ROM sizes are correct)
-	ROM_LOAD16_BYTE( "cpu_ic20.bin", 0x000000, 0x40000, CRC(8dc5595e) SHA1(408022c6f81fc5ab0c53647a8a16d909227c43a6) ) // AM27C020
-	ROM_LOAD16_BYTE( "cpu_ic11.bin", 0x000001, 0x40000, CRC(10967497) SHA1(65d1e5554f47a3f7a88fa1354035dff640faac2f) ) // AM27C020
-	ROM_LOAD16_BYTE( "cpu_ic26.bin", 0x080000, 0x40000, CRC(c7e2135b) SHA1(8cf0c21c9b64e48da458bc29cfb15e1a5189c551) ) //  D27C020
-	ROM_LOAD16_BYTE( "cpu_ic25.bin", 0x080001, 0x40000, CRC(406c2e3e) SHA1(ae229f01bdf0dea72a89c63b60f513a338fd8061) ) // AM27C020
 
 	ROM_REGION( 0x200000, "kan_spr", ROMREGION_ERASEFF | ROMREGION_INVERT ) // sprites (seems to be the same as Gals Panic but alt ROM arrangement / decoding)
 	ROM_LOAD32_BYTE( "5_gp_501.ic1",         0x000003, 0x010000, CRC(55ce19e8) SHA1(6aee3a43c731f017427b9316a6d2a536d7d44d35) ) // all TMS27C512
@@ -395,7 +400,6 @@ ROM_START( galpanicm )
 	ROM_LOAD( "51_503_gal16v8-20hb1.ic46",  0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
 	ROM_LOAD( "a_a-447_gal16v8-25lnc.ic51", 0x000, 0x117, NO_DUMP )
 	ROM_LOAD( "cpu_606_gal16v8.ic13",       0x000, 0x117, CRC(6fc7e412) SHA1(b9512d597bb9cec765b8caf26a51e7e4ed5d07b3) )
-	ROM_LOAD( "cpu_647_gal16v8.ic7",        0x000, 0x117, CRC(f71d744b) SHA1(c44db82e424d0e36144dfc408e8a7e3d43fc8245) )
 ROM_END
 
 } // anonymous namespace
