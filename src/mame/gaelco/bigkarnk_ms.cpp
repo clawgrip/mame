@@ -283,11 +283,11 @@ Sound Board 9/2
 
 #include "emu.h"
 #include "gaelco_ms_mod51.h"
+#include "gaelco_ms_mod7.h"
 #include "gaelco_ms_mod9.h"
 #include "cpu/m68000/m68000.h"
 #include "screen.h"
 #include "speaker.h"
-#include "tilemap.h"
 
 
 namespace {
@@ -301,19 +301,13 @@ public:
 		m_screen(*this, "screen"),
 		m_gfxdecode(*this, "gfxdecode"),
 		m_mod51(*this, "mod51"),
+		m_mod7(*this, "mod7"),
 		m_mod9(*this, "mod9"),
-		m_spriteram(*this, "spriteram"),
-		m_videoram1(*this, "videoram1"),
-		m_videoram2(*this, "videoram2"),
-		m_videoram3(*this, "videoram3"),
-		m_scrollregs(*this, "scrollregs")
+		m_spriteram(*this, "spriteram")
 	{ }
 
 	void bigkarnkm(machine_config &config);
 	void init_bigkarnkm();
-
-protected:
-	virtual void video_start() override ATTR_COLD;
 
 private:
 	required_device<cpu_device> m_maincpu;
@@ -321,12 +315,9 @@ private:
 
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<gaelco_ms_mod9_device> m_mod9;
 	required_shared_ptr<uint16_t> m_spriteram;
-	required_shared_ptr<uint16_t> m_videoram1;
-	required_shared_ptr<uint16_t> m_videoram2;
-	required_shared_ptr<uint16_t> m_videoram3;
-	required_shared_ptr<uint16_t> m_scrollregs;
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
@@ -334,127 +325,37 @@ private:
 
 	void bigkarnkm_map(address_map &map) ATTR_COLD;
 
-	uint16_t vram1_r(offs_t offset, uint16_t mem_mask);
-	uint16_t vram2_r(offs_t offset, uint16_t mem_mask);
-	uint16_t vram3_r(offs_t offset, uint16_t mem_mask);
-
-	void vram1_w(offs_t offset, uint16_t data, uint16_t mem_mask);
-	void vram2_w(offs_t offset, uint16_t data, uint16_t mem_mask);
-	void vram3_w(offs_t offset, uint16_t data, uint16_t mem_mask);
-
-	TILE_GET_INFO_MEMBER(get_tile_info_tilemap1);
-	TILE_GET_INFO_MEMBER(get_tile_info_tilemap2);
-	TILE_GET_INFO_MEMBER(get_tile_info_tilemap3);
-
-	tilemap_t *m_bg_tilemap1 = nullptr;
-	tilemap_t *m_bg_tilemap2 = nullptr;
-	tilemap_t *m_bg_tilemap3 = nullptr;
+	void front_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
+	void tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 
 	void descramble_16x16tiles(uint8_t* src, int len);
 };
 
-TILE_GET_INFO_MEMBER(bigkarnk_ms_state::get_tile_info_tilemap1)
+void bigkarnk_ms_state::front_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	int tile = m_videoram1[tile_index*2];
-	int attr = m_videoram1[(tile_index*2)+1] & 0x1f;
-//  int fx = (m_videoram1[(tile_index*2)+1] & 0xc0)>>6;
-
-	// we rearranged the tile order for the 16x16 deode, so have to swap back here
-	tile = ((tile & 0x300) >> 8) | ((tile & 0xff) << 2) | (tile & 0xfc00);
-
-	tileinfo.set(1,tile,attr,0);
+	// we rearranged the tile order for the 16x16 decode, so have to swap back here
+	code = ((code & 0x300) >> 8) | ((code & 0xff) << 2) | (code & 0xfc00);
+	flags = 0;
 }
 
-
-TILE_GET_INFO_MEMBER(bigkarnk_ms_state::get_tile_info_tilemap2)
+void bigkarnk_ms_state::tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	int tile = m_videoram2[tile_index*2];
-
-	tile &= 0x1fff;
-
-	int attr = m_videoram2[(tile_index*2)+1] & 0xff;
-	//int fx = (m_videoram2[(tile_index*2)+1] & 0xc0)>>6;
-
-	int col = attr & 0x1f;
-
-
-	tileinfo.set(0,tile,col,0);
+	code &= 0x1fff;
+	flags = 0;
 }
-
-TILE_GET_INFO_MEMBER(bigkarnk_ms_state::get_tile_info_tilemap3)
-{
-	int tile = m_videoram3[tile_index*2];
-
-	tile &= 0x1fff;
-
-	int attr = m_videoram3[(tile_index*2)+1] & 0xff;
-	//int fx = (m_videoram3[(tile_index*2)+1] & 0xc0)>>6;
-
-	int col = attr & 0x1f;
-
-	tileinfo.set(0,tile,col,0);
-}
-
-uint16_t bigkarnk_ms_state::vram1_r(offs_t offset, uint16_t mem_mask)
-{
-	return m_videoram1[offset];
-}
-
-void bigkarnk_ms_state::vram1_w(offs_t offset, uint16_t data, uint16_t mem_mask)
-{
-	COMBINE_DATA(&m_videoram1[offset]);
-	m_bg_tilemap1->mark_tile_dirty(offset/2);
-}
-
-uint16_t bigkarnk_ms_state::vram2_r(offs_t offset, uint16_t mem_mask)
-{
-	return m_videoram2[offset];
-}
-
-void bigkarnk_ms_state::vram2_w(offs_t offset, uint16_t data, uint16_t mem_mask)
-{
-	COMBINE_DATA(&m_videoram2[offset]);
-	m_bg_tilemap2->mark_tile_dirty(offset/2);
-}
-
-
-uint16_t bigkarnk_ms_state::vram3_r(offs_t offset, uint16_t mem_mask)
-{
-	return m_videoram3[offset];
-}
-
-void bigkarnk_ms_state::vram3_w(offs_t offset, uint16_t data, uint16_t mem_mask)
-{
-	COMBINE_DATA(&m_videoram3[offset]);
-	m_bg_tilemap3->mark_tile_dirty(offset/2);
-}
-
-
-
-void bigkarnk_ms_state::video_start()
-{
-	m_bg_tilemap1 = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(bigkarnk_ms_state::get_tile_info_tilemap1)), TILEMAP_SCAN_ROWS,  8,  8, 64, 32);
-	m_bg_tilemap2 = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(bigkarnk_ms_state::get_tile_info_tilemap2)), TILEMAP_SCAN_ROWS,  16,  16, 32, 32);
-	m_bg_tilemap3 = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(bigkarnk_ms_state::get_tile_info_tilemap3)), TILEMAP_SCAN_ROWS,  16,  16, 32, 32);
-
-	m_bg_tilemap1->set_transparent_pen(15);
-	m_bg_tilemap2->set_transparent_pen(0);
-}
-
 
 
 void bigkarnk_ms_state::bigkarnkm_map(address_map &map)
 {
 	map(0x000000, 0x07ffff).rom();
 
-	map(0x080000, 0x081fff).rw(FUNC(bigkarnk_ms_state::vram1_r), FUNC(bigkarnk_ms_state::vram1_w)).share("videoram1");
+	map(0x080000, 0x081fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<0>), FUNC(gaelco_ms_mod7_device::ram_w<0>));
 
-	map(0x090000, 0x090fff).rw(FUNC(bigkarnk_ms_state::vram2_r), FUNC(bigkarnk_ms_state::vram2_w)).share("videoram2");
-	map(0x091000, 0x091fff).ram();
+	map(0x090000, 0x091fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>));
 
-	map(0x0a0000, 0x0a0fff).rw(FUNC(bigkarnk_ms_state::vram3_r), FUNC(bigkarnk_ms_state::vram3_w)).share("videoram3");
+	map(0x0a0000, 0x0a1fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<2>), FUNC(gaelco_ms_mod7_device::ram_w<2>));
 
-	map(0x0c0000, 0x0c000f).ram().share("scrollregs");
+	map(0x0c0000, 0x0c000f).rw(m_mod7, FUNC(gaelco_ms_mod7_device::regs_r), FUNC(gaelco_ms_mod7_device::regs_w));
 
 	map(0x100000, 0x100fff).ram().share("spriteram");
 
@@ -481,21 +382,12 @@ uint32_t bigkarnk_ms_state::screen_update(screen_device &screen, bitmap_ind16 &b
 {
 	bitmap.fill(0, cliprect);
 
-	m_bg_tilemap3->set_scrollx(0, 112-(m_scrollregs[6]-0x4));
-	m_bg_tilemap3->set_scrolly(0, -m_scrollregs[7]);
-
-	m_bg_tilemap2->set_scrollx(0, 112-(m_scrollregs[0]-0x2));
-	m_bg_tilemap2->set_scrolly(0, -m_scrollregs[1]);
-
-	m_bg_tilemap1->set_scrollx(0, 112-(m_scrollregs[2]));
-	m_bg_tilemap1->set_scrolly(0, -m_scrollregs[3]);
-
-	m_bg_tilemap3->draw(screen, bitmap, cliprect, 0, 0);
-	m_bg_tilemap2->draw(screen, bitmap, cliprect, 0, 0);
+	m_mod7->draw(2, screen, bitmap, cliprect);
+	m_mod7->draw(1, screen, bitmap, cliprect);
 
 	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(2));
 
-	m_bg_tilemap1->draw(screen, bitmap, cliprect, 0, 0);
+	m_mod7->draw(0, screen, bitmap, cliprect);
 
 	return 0;
 }
@@ -608,6 +500,24 @@ void bigkarnk_ms_state::bigkarnkm(machine_config &config)
 	m_mod9->in_callback<2>().set_ioport("DSW1");
 	m_mod9->in_callback<3>().set_ioport("DSW2");
 	m_mod9->add_route(ALL_OUTPUTS, "mono", 1.0);
+
+	// one RAM area for each layer
+	GAELCO_MS_MOD7(config, m_mod7);
+	m_mod7->set_gfxdecode(m_gfxdecode);
+	m_mod7->set_layer(0, 1, 8, 64, 32);
+	m_mod7->set_layer_ram(0, 0, 0, 0, 1, 2);
+	m_mod7->set_layer_scroll(0, 2, 3, 112, 0);
+	m_mod7->set_layer_transparent_pen(0, 15);
+	m_mod7->set_tile_callback(0, FUNC(bigkarnk_ms_state::front_tile_cb));
+	m_mod7->set_layer(1, 0, 16, 32, 32);
+	m_mod7->set_layer_ram(1, 1, 0, 1, 1, 2);
+	m_mod7->set_layer_scroll(1, 0, 1, 114, 0);
+	m_mod7->set_layer_transparent_pen(1, 0);
+	m_mod7->set_tile_callback(1, FUNC(bigkarnk_ms_state::tile_cb));
+	m_mod7->set_layer(2, 0, 16, 32, 32);
+	m_mod7->set_layer_ram(2, 2, 0, 2, 1, 2);
+	m_mod7->set_layer_scroll(2, 6, 7, 116, 0);
+	m_mod7->set_tile_callback(2, FUNC(bigkarnk_ms_state::tile_cb));
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod9);

@@ -38,6 +38,7 @@
 #include "emu.h"
 
 #include "gaelco_ms_mod51.h"
+#include "gaelco_ms_mod7.h"
 #include "gaelco_ms_mod9.h"
 
 #include "cpu/m68000/m68000.h"
@@ -46,7 +47,6 @@
 
 #include "screen.h"
 #include "speaker.h"
-#include "tilemap.h"
 
 namespace {
 
@@ -59,12 +59,9 @@ public:
 		, m_screen(*this, "screen")
 		, m_gfxdecode(*this, "gfxdecode")
 		, m_mod51(*this, "mod51")
+		, m_mod7(*this, "mod7")
 		, m_mod9(*this, "mod9")
-		, m_vram(*this, "vram")
-		, m_bg_vram(*this, "bg_vram")
-		, m_bg2_vram(*this, "bg2_vram")
 		, m_spriteram(*this, "spriteram")
-		, m_scrollregs(*this, "scrollregs")
 		, m_prgbank(*this,"prgbank")
 		, m_okibank(*this, "okibank")
 		, m_oki(*this,"oki")
@@ -76,39 +73,27 @@ public:
 
 protected:
 	virtual void machine_start() override ATTR_COLD;
-	virtual void video_start() override ATTR_COLD;
 
 private:
 	required_device<cpu_device> m_maincpu;
 	required_device<screen_device> m_screen;
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<gaelco_ms_mod9_device> m_mod9;
-	required_shared_ptr<u16> m_vram;
-	required_shared_ptr<u16> m_bg_vram;
-	required_shared_ptr<u16> m_bg2_vram;
 	required_shared_ptr<u16> m_spriteram;
-	required_shared_ptr<u16> m_scrollregs;
 	required_memory_bank m_prgbank;
 	required_memory_bank m_okibank;
 	required_device<okim6295_device> m_oki;
-
-	tilemap_t *m_tx_tilemap = nullptr;
-	tilemap_t *m_bg_tilemap = nullptr;
-	tilemap_t *m_bg2_tilemap = nullptr;
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	u32 sprite_priority(u8 attr, u8 color) { return BIT(color, 3) ? GFX_PMASK_4 : 0; } // behind bg tiles with attribute bit 5
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
-	TILE_GET_INFO_MEMBER(get_tile_info);
-	TILE_GET_INFO_MEMBER(get_bg_tile_info);
-	TILE_GET_INFO_MEMBER(get_bg2_tile_info);
-
-	void vram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	void bg_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	void bg2_w(offs_t offset, u16 data, u16 mem_mask = ~0);
+	void tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
+	void bg_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
+	void bg2_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 
 	void okim6295_bankswitch_w(u8 data);
 
@@ -118,61 +103,21 @@ private:
 	void oki_map(address_map &map) ATTR_COLD;
 };
 
-TILE_GET_INFO_MEMBER(wrally_ms_state::get_tile_info)
+void wrally_ms_state::tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	u16 code = m_vram[tile_index * 2];
-	u16 attr = m_vram[(tile_index * 2) + 1];
-	int fx = (attr & 0xc0) >> 6;
-
-	tileinfo.set(0, code & 0xfff, attr & 0xf, TILE_FLIPYX(fx));
+	code &= 0xfff;
+	color &= 0xf;
 }
 
-void wrally_ms_state::vram_w(offs_t offset, u16 data, u16 mem_mask)
+void wrally_ms_state::bg_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	COMBINE_DATA(&m_vram[offset]);
-	m_tx_tilemap->mark_tile_dirty(offset/2);
+	code &= 0xfff;
+	category = BIT(attr_word, 5);
 }
 
-TILE_GET_INFO_MEMBER(wrally_ms_state::get_bg_tile_info)
+void wrally_ms_state::bg2_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	u16 code = m_bg_vram[tile_index * 2];
-	u16 attr = m_bg_vram[(tile_index * 2) + 1];
-	int fx = (attr & 0xc0) >> 6;
-
-	tileinfo.set(2, code & 0xfff, attr & 0x1f, TILE_FLIPYX(fx));
-	tileinfo.category = (attr & 0x0020) >> 5;
-}
-
-void wrally_ms_state::bg_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	COMBINE_DATA(&m_bg_vram[offset]);
-	m_bg_tilemap->mark_tile_dirty(offset/2);
-}
-
-TILE_GET_INFO_MEMBER(wrally_ms_state::get_bg2_tile_info)
-{
-	u16 code = m_bg2_vram[tile_index * 2];
-	u16 attr = m_bg2_vram[(tile_index * 2) + 1];
-	int fx = (attr & 0xc0) >> 6;
-	tileinfo.set(1, code & 0x1fff, attr & 0x1f, TILE_FLIPYX(fx));
-	//tileinfo.category = (attr & 0x0020) >> 5; // not used on this layer?
-}
-
-void wrally_ms_state::bg2_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	COMBINE_DATA(&m_bg2_vram[offset]);
-	m_bg2_tilemap->mark_tile_dirty(offset/2);
-}
-
-void wrally_ms_state::video_start()
-{
-	m_tx_tilemap = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(wrally_ms_state::get_tile_info)), TILEMAP_SCAN_ROWS, 8, 8, 64, 32);
-	m_bg_tilemap = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(wrally_ms_state::get_bg_tile_info)), TILEMAP_SCAN_ROWS, 16, 16, 64, 32);
-	m_bg2_tilemap = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(wrally_ms_state::get_bg2_tile_info)), TILEMAP_SCAN_ROWS, 16, 16, 64, 32);
-
-	m_tx_tilemap->set_transparent_pen(15);
-	m_bg_tilemap->set_transparent_pen(0);
-//  m_bg2_tilemap->set_transparent_pen(0);
+	code &= 0x1fff;
 }
 
 void wrally_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
@@ -189,26 +134,13 @@ u32 wrally_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, 
 	screen.priority().fill(0, cliprect);
 	bitmap.fill(0, cliprect);
 
-	// are these using the correct reg pairs?
-	m_bg_tilemap->set_scrollx(0, 64-(m_scrollregs[0]));
-	m_bg_tilemap->set_scrolly(0, -m_scrollregs[1]);
-
-	m_bg2_tilemap->set_scrollx(0, 64-(m_scrollregs[6]));
-	m_bg2_tilemap->set_scrolly(0, -m_scrollregs[7]);
-
-	// what are m_scrollregs 2,3 and 4,5?
-	// one is probably tx scroll, the other priority control (or not?)
-
-	m_tx_tilemap->set_scrollx(0, 64);
-	m_tx_tilemap->set_scrolly(0, 0);
-
-	m_bg2_tilemap->draw(screen, bitmap, cliprect, 0, 1);
-	m_bg_tilemap->draw(screen, bitmap, cliprect, TILEMAP_DRAW_CATEGORY(0), 2);
-	m_bg_tilemap->draw(screen, bitmap, cliprect, TILEMAP_DRAW_CATEGORY(1), 4);
+	m_mod7->draw(2, screen, bitmap, cliprect, 0, 1);
+	m_mod7->draw(1, screen, bitmap, cliprect, TILEMAP_DRAW_CATEGORY(0), 2);
+	m_mod7->draw(1, screen, bitmap, cliprect, TILEMAP_DRAW_CATEGORY(1), 4);
 
 	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(3), screen.priority());
 
-	m_tx_tilemap->draw(screen, bitmap, cliprect, 0, 0);
+	m_mod7->draw(0, screen, bitmap, cliprect);
 
 	return 0;
 }
@@ -222,12 +154,12 @@ void wrally_ms_state::wrally_ms_map(address_map &map)
 
 	map(0x200000, 0x200fff).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_r), FUNC(gaelco_ms_mod9_device_base::palette_w));
 
-	map(0x300000, 0x301fff).ram().w(FUNC(wrally_ms_state::vram_w)).share("vram");
-	map(0x340000, 0x341fff).ram().w(FUNC(wrally_ms_state::bg_w)).share("bg_vram");
-	map(0x380000, 0x381fff).ram().w(FUNC(wrally_ms_state::bg2_w)).share("bg2_vram");
+	map(0x300000, 0x301fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<0>), FUNC(gaelco_ms_mod7_device::ram_w<0>));
+	map(0x340000, 0x341fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>));
+	map(0x380000, 0x381fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<2>), FUNC(gaelco_ms_mod7_device::ram_w<2>));
 	// sometimes writes to 382000, 382002 (code bug?)
 
-	map(0x3c0000, 0x3c000f).ram().share("scrollregs"); // video regs
+	map(0x3c0000, 0x3c000f).rw(m_mod7, FUNC(gaelco_ms_mod7_device::regs_r), FUNC(gaelco_ms_mod7_device::regs_w));
 
 	map(0x400000, 0x40000f).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_r), FUNC(gaelco_ms_mod9_device_base::io16_w));
 
@@ -387,6 +319,24 @@ void wrally_ms_state::wrally_ms(machine_config &config)
 	m_mod9->in_callback<2>().set_ioport("DSW1");
 	m_mod9->in_callback<3>().set_ioport("DSW2");
 	m_mod9->add_route(ALL_OUTPUTS, "mono", 1.0);
+
+	// one RAM area for each layer; what registers 2-5 do is unknown, the text layer doesn't scroll
+	GAELCO_MS_MOD7(config, m_mod7);
+	m_mod7->set_gfxdecode(m_gfxdecode);
+	m_mod7->set_layer(0, 0, 8, 64, 32);
+	m_mod7->set_layer_ram(0, 0, 0, 0, 1, 2);
+	m_mod7->set_layer_scroll(0, -1, -1, 64, 0);
+	m_mod7->set_layer_transparent_pen(0, 15);
+	m_mod7->set_tile_callback(0, FUNC(wrally_ms_state::tx_tile_cb));
+	m_mod7->set_layer(1, 2, 16, 64, 32);
+	m_mod7->set_layer_ram(1, 1, 0, 1, 1, 2);
+	m_mod7->set_layer_scroll(1, 0, 1, 64, 0);
+	m_mod7->set_layer_transparent_pen(1, 0);
+	m_mod7->set_tile_callback(1, FUNC(wrally_ms_state::bg_tile_cb));
+	m_mod7->set_layer(2, 1, 16, 64, 32);
+	m_mod7->set_layer_ram(2, 2, 0, 2, 1, 2);
+	m_mod7->set_layer_scroll(2, 6, 7, 64, 0);
+	m_mod7->set_tile_callback(2, FUNC(wrally_ms_state::bg2_tile_cb));
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod9);

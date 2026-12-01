@@ -38,13 +38,13 @@
 #include "emu.h"
 
 #include "gaelco_ms_mod51.h"
+#include "gaelco_ms_mod7.h"
 #include "gaelco_ms_mod9.h"
 
 #include "cpu/m68000/m68000.h"
 
 #include "screen.h"
 #include "speaker.h"
-#include "tilemap.h"
 
 #include <vector>
 
@@ -59,9 +59,8 @@ public:
 		m_maincpu(*this, "maincpu"),
 		m_gfxdecode(*this, "gfxdecode"),
 		m_mod51(*this, "mod51"),
+		m_mod7(*this, "mod7"),
 		m_mod9(*this, "mod9"),
-		m_vram(*this, "vram_%u", 0U),
-		m_scroll(*this, "scroll"),
 		m_spriteram(*this, "spriteram")
 	{ }
 
@@ -69,24 +68,16 @@ public:
 
 	void init_ironballm() ATTR_COLD;
 
-protected:
-	virtual void video_start() override ATTR_COLD;
-
 private:
 	enum : u8 { LAYER_FRONT, LAYER_MIDDLE, LAYER_BACK };
 
 	required_device<cpu_device> m_maincpu;
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<gaelco_ms_mod9_device> m_mod9;
-	required_shared_ptr_array<u16, 3> m_vram;
-	required_shared_ptr<u16> m_scroll;
 	required_shared_ptr<u16> m_spriteram;
 
-	tilemap_t *m_tilemap[3]{};
-
-	template <u32 Layer> TILE_GET_INFO_MEMBER(get_tile_info);
-	template <u32 Layer> void vram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
 	u8 sprite_byte(offs_t offset) const;
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
@@ -94,22 +85,6 @@ private:
 	void main_map(address_map &map) ATTR_COLD;
 };
 
-
-template <u32 Layer>
-TILE_GET_INFO_MEMBER(ironball_ms_state::get_tile_info)
-{
-	// a code word and an attribute word for each tile: colour in bits 0-4, flip X in bit 6 and flip Y in bit 7
-	u16 const code = m_vram[Layer][tile_index * 2];
-	u16 const attr = m_vram[Layer][tile_index * 2 + 1];
-	tileinfo.set(Layer, code, attr & 0x1f, TILE_FLIPYX(BIT(attr, 6, 2)));
-}
-
-template <u32 Layer>
-void ironball_ms_state::vram_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	COMBINE_DATA(&m_vram[Layer][offset]);
-	m_tilemap[Layer]->mark_tile_dirty(offset / 2);
-}
 
 u8 ironball_ms_state::sprite_byte(offs_t offset) const
 {
@@ -126,34 +101,12 @@ void ironball_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bo
 	flipy = BIT(attr, 7);
 }
 
-void ironball_ms_state::video_start()
-{
-	m_tilemap[LAYER_FRONT] = &machine().tilemap().create(*m_gfxdecode,
-			tilemap_get_info_delegate(*this, FUNC(ironball_ms_state::get_tile_info<LAYER_FRONT>)), TILEMAP_SCAN_ROWS, 8, 8, 64, 32);
-	m_tilemap[LAYER_MIDDLE] = &machine().tilemap().create(*m_gfxdecode,
-			tilemap_get_info_delegate(*this, FUNC(ironball_ms_state::get_tile_info<LAYER_MIDDLE>)), TILEMAP_SCAN_ROWS, 8, 8, 64, 32);
-	m_tilemap[LAYER_BACK] = &machine().tilemap().create(*m_gfxdecode,
-			tilemap_get_info_delegate(*this, FUNC(ironball_ms_state::get_tile_info<LAYER_BACK>)), TILEMAP_SCAN_ROWS, 16, 16, 64, 32);
-
-	// as on the other MOD 7/4 boards; the front layer covers the playfield with pen 0 between levels
-	m_tilemap[LAYER_FRONT]->set_transparent_pen(15);
-	m_tilemap[LAYER_MIDDLE]->set_transparent_pen(0);
-}
-
 u32 ironball_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	// the program writes 2 and 4 to the X registers of the middle and background layers for no scroll
-	m_tilemap[LAYER_FRONT]->set_scrollx(0, 64 - m_scroll[2]);
-	m_tilemap[LAYER_FRONT]->set_scrolly(0, -m_scroll[3]);
-	m_tilemap[LAYER_MIDDLE]->set_scrollx(0, 64 - (m_scroll[0] - 2));
-	m_tilemap[LAYER_MIDDLE]->set_scrolly(0, -m_scroll[1]);
-	m_tilemap[LAYER_BACK]->set_scrollx(0, 64 - (m_scroll[6] - 4));
-	m_tilemap[LAYER_BACK]->set_scrolly(0, -m_scroll[7]);
-
-	m_tilemap[LAYER_BACK]->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE, 0);
-	m_tilemap[LAYER_MIDDLE]->draw(screen, bitmap, cliprect, 0, 0);
+	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
+	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect);
 	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(3));
-	m_tilemap[LAYER_FRONT]->draw(screen, bitmap, cliprect, 0, 0);
+	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
 
 	return 0;
 }
@@ -163,10 +116,10 @@ void ironball_ms_state::main_map(address_map &map)
 {
 	map(0x000000, 0x01ffff).rom();
 	map(0x040000, 0x05ffff).ram(); // the program copies itself here
-	map(0x080000, 0x081fff).ram().w(FUNC(ironball_ms_state::vram_w<LAYER_FRONT>)).share(m_vram[LAYER_FRONT]);
-	map(0x090000, 0x091fff).ram().w(FUNC(ironball_ms_state::vram_w<LAYER_MIDDLE>)).share(m_vram[LAYER_MIDDLE]);
-	map(0x0a0000, 0x0a1fff).ram().w(FUNC(ironball_ms_state::vram_w<LAYER_BACK>)).share(m_vram[LAYER_BACK]);
-	map(0x0c0000, 0x0c000f).ram().share(m_scroll);
+	map(0x080000, 0x081fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<0>), FUNC(gaelco_ms_mod7_device::ram_w<0>));
+	map(0x090000, 0x091fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>));
+	map(0x0a0000, 0x0a1fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<2>), FUNC(gaelco_ms_mod7_device::ram_w<2>));
+	map(0x0c0000, 0x0c000f).rw(m_mod7, FUNC(gaelco_ms_mod7_device::regs_r), FUNC(gaelco_ms_mod7_device::regs_w));
 	map(0x100000, 0x1007ff).ram().share(m_spriteram);
 	map(0x200000, 0x200fff).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_r), FUNC(gaelco_ms_mod9_device_base::palette_w));
 	map(0x400000, 0x40000f).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_r), FUNC(gaelco_ms_mod9_device_base::io16_w));
@@ -288,6 +241,21 @@ void ironball_ms_state::ironballm(machine_config &config)
 	m_mod9->in_callback<2>().set_ioport("DSW1");
 	m_mod9->in_callback<3>().set_ioport("DSW2");
 	m_mod9->add_route(ALL_OUTPUTS, "mono", 1.0);
+
+	// one RAM area for each layer; the front layer covers the playfield with pen 0 between levels
+	GAELCO_MS_MOD7(config, m_mod7);
+	m_mod7->set_gfxdecode(m_gfxdecode);
+	m_mod7->set_layer(LAYER_FRONT, 0, 8, 64, 32);
+	m_mod7->set_layer_ram(LAYER_FRONT, 0, 0, 0, 1, 2);
+	m_mod7->set_layer_scroll(LAYER_FRONT, 2, 3, 64, 0);
+	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
+	m_mod7->set_layer(LAYER_MIDDLE, 1, 8, 64, 32);
+	m_mod7->set_layer_ram(LAYER_MIDDLE, 1, 0, 1, 1, 2);
+	m_mod7->set_layer_scroll(LAYER_MIDDLE, 0, 1, 66, 0);
+	m_mod7->set_layer_transparent_pen(LAYER_MIDDLE, 0);
+	m_mod7->set_layer(LAYER_BACK, 2, 16, 64, 32);
+	m_mod7->set_layer_ram(LAYER_BACK, 2, 0, 2, 1, 2);
+	m_mod7->set_layer_scroll(LAYER_BACK, 6, 7, 68, 0);
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod9);

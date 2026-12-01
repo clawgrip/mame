@@ -117,6 +117,7 @@
 #include "../gaelco/gaelco_ms_mod4.h"
 #include "../gaelco/gaelco_ms_mod51.h"
 #include "../gaelco/gaelco_ms_mod61.h"
+#include "../gaelco/gaelco_ms_mod7.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -168,29 +169,21 @@ class automat_ms_state : public dec0_ms_state
 public:
 	automat_ms_state(const machine_config &mconfig, device_type type, const char *tag) :
 		dec0_ms_state(mconfig, type, tag),
-		m_vram(*this, "vram%u", 0U, 0x800U, ENDIANNESS_BIG),
-		m_regs(*this, "regs", 0x10, ENDIANNESS_BIG)
+		m_mod7(*this, "mod7")
 	{ }
 
 	void automatm(machine_config &config) ATTR_COLD;
 
-protected:
-	virtual void video_start() override ATTR_COLD;
-
 private:
 	enum : u8 { TX, PF1, PF2 };
 
-	memory_share_array_creator<u16, 3> m_vram;
-	memory_share_creator<u16> m_regs;
-
-	tilemap_t *m_tilemap[3]{};
+	required_device<gaelco_ms_mod7_device> m_mod7;
 
 	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 
-	TILE_GET_INFO_MEMBER(get_tx_tile_info);
-	TILE_GET_INFO_MEMBER(get_pf1_tile_info);
-	TILE_GET_INFO_MEMBER(get_pf2_tile_info);
-	template <u32 Layer> void vram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
+	void tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
+	void pf1_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
+	void pf2_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 };
 
@@ -271,62 +264,35 @@ void dec0_ms_state::install_mod1(address_space_installer &space, offs_t start, o
 }
 
 
-TILE_GET_INFO_MEMBER(automat_ms_state::get_tx_tile_info)
+void automat_ms_state::tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
 	// MOD 8 EPROM lines A11-A14 take character bits 10, 11, 8 and 9
-	u16 const data = m_vram[TX][tile_index];
-	tileinfo.set(TX, bitswap<12>(data, 9, 8, 11, 10, 7, 6, 5, 4, 3, 2, 1, 0), data >> 12, 0);
+	code = bitswap<12>(code_word, 9, 8, 11, 10, 7, 6, 5, 4, 3, 2, 1, 0);
+	color = code_word >> 12;
+	flags = 0;
 }
 
-TILE_GET_INFO_MEMBER(automat_ms_state::get_pf1_tile_info)
+void automat_ms_state::pf1_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
 	// tile bits 8-10 on MOD 8 EPROM lines A13-A15, above the lines that pick the quarter
-	u16 const data = m_vram[PF1][tile_index];
-	tileinfo.set(PF1, (data & 0x0ff) | ((data & 0x700) << 2), data >> 12, 0);
+	code = (code_word & 0x0ff) | ((code_word & 0x700) << 2);
+	color = code_word >> 12;
+	flags = 0;
 }
 
-TILE_GET_INFO_MEMBER(automat_ms_state::get_pf2_tile_info)
+void automat_ms_state::pf2_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	u16 const data = m_vram[PF2][tile_index];
-	tileinfo.set(PF2, (data & 0x0ff) | ((data & 0x300) << 2), data >> 12, 0);
-}
-
-template <u32 Layer>
-void automat_ms_state::vram_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	COMBINE_DATA(&m_vram[Layer][offset]);
-	m_tilemap[Layer]->mark_tile_dirty(offset);
-}
-
-void automat_ms_state::video_start()
-{
-	dec0_ms_state::video_start();
-
-	m_tilemap[TX] = &machine().tilemap().create(
-			*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(automat_ms_state::get_tx_tile_info)),
-			TILEMAP_SCAN_ROWS, 8, 8, 32, 32);
-	m_tilemap[PF1] = &machine().tilemap().create(
-			*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(automat_ms_state::get_pf1_tile_info)),
-			tilemap_mapper_delegate(*this, FUNC(automat_ms_state::pages_2x2_scan)), 16, 16, 32, 32);
-	m_tilemap[PF2] = &machine().tilemap().create(
-			*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(automat_ms_state::get_pf2_tile_info)),
-			tilemap_mapper_delegate(*this, FUNC(automat_ms_state::pages_2x2_scan)), 16, 16, 32, 32);
-	for (tilemap_t *tilemap : m_tilemap)
-		tilemap->set_transparent_pen(15);
+	code = (code_word & 0x0ff) | ((code_word & 0x300) << 2);
+	color = code_word >> 12;
+	flags = 0;
 }
 
 uint32_t automat_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	// the program writes the scroll values inverted, the X values minus 48 and 50
-	m_tilemap[PF2]->set_scrollx((~m_regs[0] + 48) & 0x3ff);
-	m_tilemap[PF2]->set_scrolly(~m_regs[1] & 0x3ff);
-	m_tilemap[PF1]->set_scrollx((~m_regs[2] + 50) & 0x3ff);
-	m_tilemap[PF1]->set_scrolly(~m_regs[3] & 0x3ff);
-
-	m_tilemap[PF2]->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
-	m_tilemap[PF1]->draw(screen, bitmap, cliprect, 0);
+	m_mod7->draw(PF2, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
+	m_mod7->draw(PF1, screen, bitmap, cliprect);
 	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(3));
-	m_tilemap[TX]->draw(screen, bitmap, cliprect, 0);
+	m_mod7->draw(TX, screen, bitmap, cliprect);
 	return 0;
 }
 
@@ -343,20 +309,20 @@ void automat_ms_state::mod6_install(address_space_installer &space, offs_t start
 		space.install_ram(start, start + 0x3ff, m_spritelist.target());
 		break;
 
-	case 0xa: // MOD 7/8 scroll registers
-		space.install_ram(start, start + 0x00f, m_regs.target());
+	case 0xa: // MOD 7/8 registers
+		space.install_readwrite_handler(start, start + 0x00f,
+				read16sm_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_r)), write16s_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_w)));
 		break;
 
-	case 0xb: // MOD 7/8 tile maps: text (A12 low), and the two playfields
+	case 0xb: // MOD 7/8 RAM: text, second playfield and first playfield; pin 12 is A12
 	case 0xc:
 	case 0xd:
 	{
-		u32 const layer = (select == 0xb) ? TX : (select == 0xd) ? PF1 : PF2;
-		if ((layer == TX) && BIT(lines, 0))
-			break;
-		space.install_rom(start, start + 0x7ff, m_vram[layer].target());
-		space.install_write_handler(start, start + 0x7ff, (layer == TX) ? write16s_delegate(*this, FUNC(automat_ms_state::vram_w<TX>)) :
-				(layer == PF1) ? write16s_delegate(*this, FUNC(automat_ms_state::vram_w<PF1>)) : write16s_delegate(*this, FUNC(automat_ms_state::vram_w<PF2>)));
+		unsigned const area = select - 0xb;
+		offs_t const base = BIT(lines, 0) << 11;
+		space.install_readwrite_handler(start, end,
+				read16sm_delegate(*this, [this, area, base] (offs_t offset) { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
+				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { m_mod7->write_ram(area, base | offset, data, mem_mask); }, "mod7_ram_w"));
 		break;
 	}
 
@@ -777,6 +743,28 @@ void automat_ms_state::automatm(machine_config &config)
 	m_screen->screen_vblank().set(FUNC(automat_ms_state::vblank_irq));
 
 	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_automatm);
+
+	// one word for each tile; the program writes the X scroll inverted minus 48 and 50, and registers 6 and 7
+	// with no scroll
+	GAELCO_MS_MOD7(config, m_mod7);
+	m_mod7->set_gfxdecode(m_gfxdecode);
+	m_mod7->set_layer(TX, TX, 8, 32, 32);
+	m_mod7->set_layer_ram(TX, 0, 0, 0, 0, 1);
+	m_mod7->set_layer_scroll(TX, 6, 7, 0x31, -1);
+	m_mod7->set_layer_transparent_pen(TX, 15);
+	m_mod7->set_tile_callback(TX, FUNC(automat_ms_state::tx_tile_cb));
+	m_mod7->set_layer(PF1, PF1, 16, 32, 32);
+	m_mod7->set_layer_mapper(PF1, FUNC(automat_ms_state::pages_2x2_scan));
+	m_mod7->set_layer_ram(PF1, 2, 0, 2, 0, 1);
+	m_mod7->set_layer_scroll(PF1, 2, 3, 49, -1);
+	m_mod7->set_layer_transparent_pen(PF1, 15);
+	m_mod7->set_tile_callback(PF1, FUNC(automat_ms_state::pf1_tile_cb));
+	m_mod7->set_layer(PF2, PF2, 16, 32, 32);
+	m_mod7->set_layer_mapper(PF2, FUNC(automat_ms_state::pages_2x2_scan));
+	m_mod7->set_layer_ram(PF2, 1, 0x800, 1, 0x800, 1);
+	m_mod7->set_layer_scroll(PF2, 0, 1, 47, -1);
+	m_mod7->set_layer_transparent_pen(PF2, 15);
+	m_mod7->set_tile_callback(PF2, FUNC(automat_ms_state::pf2_tile_cb));
 
 	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(automat_ms_state::sprite_cb));

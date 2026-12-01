@@ -29,12 +29,12 @@
 
 #include "emu.h"
 #include "gaelco_ms_mod51.h"
+#include "gaelco_ms_mod7.h"
 #include "gaelco_ms_mod9.h"
 #include "cpu/m68000/m68000.h"
 #include "cpu/z80/z80.h"
 #include "screen.h"
 #include "speaker.h"
-#include "tilemap.h"
 
 
 class splashms_state : public driver_device
@@ -47,11 +47,9 @@ public:
 		m_screen(*this, "screen"),
 		m_gfxdecode(*this, "gfxdecode"),
 		m_mod51(*this, "mod51"),
+		m_mod7(*this, "mod7"),
 		m_mod9(*this, "mod9"),
-		m_videoram(*this, "videoram"),
-		m_videoram2(*this, "videoram2"),
 		m_bitmapram(*this, "bitmapram", 0x20000, ENDIANNESS_LITTLE),
-		m_scrollregs(*this, "scrollregs"),
 		m_spriteram(*this, "spriteram"),
 		m_bgdata(*this, "subcpu"),
 		m_subram(*this, "subram"),
@@ -69,11 +67,9 @@ private:
 
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<gaelco_ms_mod9_device> m_mod9;
-	required_shared_ptr<uint16_t> m_videoram;
-	required_shared_ptr<uint16_t> m_videoram2;
 	memory_share_creator<uint8_t> m_bitmapram;
-	required_shared_ptr<uint16_t> m_scrollregs;
 	required_shared_ptr<uint16_t> m_spriteram;
 	required_region_ptr<uint8_t> m_bgdata;
 	required_memory_bank m_subram;
@@ -81,7 +77,6 @@ private:
 
 	virtual void machine_start() override ATTR_COLD;
 	virtual void machine_reset() override ATTR_COLD;
-	virtual void video_start() override ATTR_COLD;
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
@@ -92,14 +87,8 @@ private:
 	void sub_portmap(address_map &map) ATTR_COLD;
 
 	uint8_t frommain_command_r();
-	void vram_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
-
-	uint16_t vram2_r(offs_t offset, uint16_t mem_mask);
-	void vram2_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
-	TILE_GET_INFO_MEMBER(get_tile_info_tilemap1);
-	TILE_GET_INFO_MEMBER(get_tile_info_tilemap2);
-	tilemap_t *m_bg_tilemap = nullptr;
-	tilemap_t *m_bg_tilemap2 = nullptr;
+	void front_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
+	void middle_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 
 	void to_subcpu_0x400004_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
 
@@ -136,42 +125,15 @@ void splashms_state::to_subcpu_0x400004_w(offs_t offset, uint16_t data, uint16_t
 	//popmessage("to_subcpu_0x400004_w %04x\n", data);
 	m_subcmd = data;
 }
-void splashms_state::vram_w(offs_t offset, uint16_t data, uint16_t mem_mask)
+void splashms_state::front_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	COMBINE_DATA(&m_videoram[offset]);
-	m_bg_tilemap->mark_tile_dirty(offset/2);
+	color &= 0x0f;
 }
 
-uint16_t splashms_state::vram2_r(offs_t offset, uint16_t mem_mask)
+void splashms_state::middle_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	return m_videoram2[offset];
-}
-
-void splashms_state::vram2_w(offs_t offset, uint16_t data, uint16_t mem_mask)
-{
-	COMBINE_DATA(&m_videoram2[offset]);
-	m_bg_tilemap2->mark_tile_dirty(offset/2);
-}
-
-TILE_GET_INFO_MEMBER(splashms_state::get_tile_info_tilemap1)
-{
-	int tile = m_videoram[tile_index*2];
-	int attr = m_videoram[(tile_index*2)+1] & 0x0f;
-	int fx = (m_videoram[(tile_index*2)+1] & 0xc0)>>6;
-
-	tileinfo.set(1,tile,attr,TILE_FLIPYX(fx));
-}
-
-TILE_GET_INFO_MEMBER(splashms_state::get_tile_info_tilemap2)
-{
-	int tile = m_videoram2[tile_index*2];
-
-	tile &= 0x1ff;
-
-	int attr = m_videoram2[(tile_index*2)+1] & 0x0f;
-	int fx = (m_videoram2[(tile_index*2)+1] & 0xc0)>>6;
-
-	tileinfo.set(2,tile,attr,TILE_FLIPYX(fx));
+	code &= 0x1ff;
+	color &= 0x0f;
 }
 
 void splashms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
@@ -199,43 +161,27 @@ uint32_t splashms_state::screen_update(screen_device &screen, bitmap_ind16 &bitm
 		}
 	}
 
-	m_bg_tilemap2->set_scrollx(0, 64-(m_scrollregs[0]-0x2));
-	m_bg_tilemap2->set_scrolly(0, -m_scrollregs[1]);
-
-	m_bg_tilemap->set_scrollx(0, 64-(m_scrollregs[2]));
-	m_bg_tilemap->set_scrolly(0, -m_scrollregs[3]);
-
-	m_bg_tilemap2->draw(screen, bitmap, cliprect, 0, 0);
+	m_mod7->draw(1, screen, bitmap, cliprect);
 
 	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
 
-	m_bg_tilemap->draw(screen, bitmap, cliprect, 0, 0);
+	m_mod7->draw(0, screen, bitmap, cliprect);
 
 	return 0;
 }
-
-void splashms_state::video_start()
-{
-	m_bg_tilemap = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(splashms_state::get_tile_info_tilemap1)), TILEMAP_SCAN_ROWS,  8,  8, 64, 32);
-	m_bg_tilemap2 = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(splashms_state::get_tile_info_tilemap2)), TILEMAP_SCAN_ROWS,  16,  16, 64, 32);
-
-	m_bg_tilemap->set_transparent_pen(15);
-	m_bg_tilemap2->set_transparent_pen(0);
-}
-
 
 void splashms_state::splashms_map(address_map &map)
 {
 	map(0x000000, 0x03ffff).rom(); // writes to 0x030000 on startup
 
-	map(0x080000, 0x081fff).ram().w(FUNC(splashms_state::vram_w)).share("videoram");
+	map(0x080000, 0x081fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<0>), FUNC(gaelco_ms_mod7_device::ram_w<0>));
 
-	map(0x08e000, 0x08ffff).rw(FUNC(splashms_state::vram2_r), FUNC(splashms_state::vram2_w)); // mirror needed for paint dripping in attract
-	map(0x090000, 0x091fff).ram().rw(FUNC(splashms_state::vram2_r), FUNC(splashms_state::vram2_w)).share("videoram2");
+	map(0x08e000, 0x08ffff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>)); // mirror needed for paint dripping in attract
+	map(0x090000, 0x091fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>));
 
-	map(0x0a0000, 0x0a1fff).ram(); // the background layer of the MOD 7/4 board, whose EPROM sockets are empty
+	map(0x0a0000, 0x0a1fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<2>), FUNC(gaelco_ms_mod7_device::ram_w<2>)); // the background layer, whose EPROM sockets are empty
 
-	map(0x0c0000, 0x0c000f).ram().share("scrollregs"); // scroll vals
+	map(0x0c0000, 0x0c000f).rw(m_mod7, FUNC(gaelco_ms_mod7_device::regs_r), FUNC(gaelco_ms_mod7_device::regs_w));
 
 	map(0x100000, 0x1007ff).ram().share("spriteram");
 
@@ -382,6 +328,20 @@ void splashms_state::splashm(machine_config &config)
 	m_mod9->in_callback<2>().set_ioport("DSW1");
 	m_mod9->in_callback<3>().set_ioport("DSW2");
 	m_mod9->add_route(ALL_OUTPUTS, "mono", 1.0);
+
+	// one RAM area for each layer
+	GAELCO_MS_MOD7(config, m_mod7);
+	m_mod7->set_gfxdecode(m_gfxdecode);
+	m_mod7->set_layer(0, 1, 8, 64, 32);
+	m_mod7->set_layer_ram(0, 0, 0, 0, 1, 2);
+	m_mod7->set_layer_scroll(0, 2, 3, 64, 0);
+	m_mod7->set_layer_transparent_pen(0, 15);
+	m_mod7->set_tile_callback(0, FUNC(splashms_state::front_tile_cb));
+	m_mod7->set_layer(1, 2, 16, 64, 32);
+	m_mod7->set_layer_ram(1, 1, 0, 1, 1, 2);
+	m_mod7->set_layer_scroll(1, 0, 1, 66, 0);
+	m_mod7->set_layer_transparent_pen(1, 0);
+	m_mod7->set_tile_callback(1, FUNC(splashms_state::middle_tile_cb));
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod9);

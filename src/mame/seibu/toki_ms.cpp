@@ -257,12 +257,12 @@ IC46->PAL16V8H 74LS393N 74LS368AP 74LS377B1|U||    |   |                        
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod51.h"
 #include "../gaelco/gaelco_ms_mod61.h"
+#include "../gaelco/gaelco_ms_mod7.h"
 
 #include "cpu/m68000/m68000.h"
 
 #include "screen.h"
 #include "speaker.h"
-#include "tilemap.h"
 
 
 namespace {
@@ -277,13 +277,10 @@ public:
 		, m_mod21(*this, "mod21")
 		, m_mod51(*this, "mod51")
 		, m_mod6(*this, "mod6")
+		, m_mod7(*this, "mod7")
 		, m_screen(*this, "screen")
 		, m_gfxdecode(*this, "gfxdecode")
-		, m_bk1vram(*this, "bk1vram", 0x800, ENDIANNESS_BIG)
-		, m_bk2vram(*this, "bk2vram", 0x800, ENDIANNESS_BIG)
-		, m_vram(*this, "vram", 0x800, ENDIANNESS_BIG)
 		, m_spriteram(*this, "spriteram", 0x400, ENDIANNESS_BIG)
-		, m_scrollram(*this, "scrollram", 0x10, ENDIANNESS_BIG)
 	{ }
 
 	void tokim(machine_config &config) ATTR_COLD;
@@ -295,28 +292,18 @@ private:
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
+	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<screen_device> m_screen;
 
 	required_device<gfxdecode_device> m_gfxdecode;
-	memory_share_creator<u16> m_bk1vram;
-	memory_share_creator<u16> m_bk2vram;
-	memory_share_creator<u16> m_vram;
 	memory_share_creator<u16> m_spriteram;
-	memory_share_creator<u16> m_scrollram;
 
-	virtual void video_start() override ATTR_COLD;
+	enum : u8 { LAYER_TEXT, LAYER_BK1, LAYER_BK2 };
 
-	TILE_GET_INFO_MEMBER(get_bk1_info);
-	TILE_GET_INFO_MEMBER(get_bk2_info);
-	TILE_GET_INFO_MEMBER(get_tile_info);
+	void tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
+	void bk_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	void bk1vram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	void bk2vram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	void vram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	tilemap_t *m_bk1_tilemap = nullptr;
-	tilemap_t *m_bk2_tilemap = nullptr;
-	tilemap_t *m_tx_tilemap = nullptr;
 
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
@@ -326,38 +313,18 @@ private:
 	void descramble_16x16tiles(uint8_t* src, int len);
 };
 
-TILE_GET_INFO_MEMBER(toki_ms_state::get_tile_info)
+void toki_ms_state::tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	u16 code = (m_vram[tile_index] & 0xfff) | 0x1000;
-	u8 color = (m_vram[tile_index] >> 12);
-
-	tileinfo.set(0, code, color, 0);
+	code = (code_word & 0xfff) | 0x1000;
+	color = code_word >> 12;
+	flags = 0;
 }
 
-TILE_GET_INFO_MEMBER(toki_ms_state::get_bk1_info)
+void toki_ms_state::bk_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	int tile = m_bk1vram[tile_index];
-	int color = (tile >> 12) & 0xf;
-
-	tile &= 0xfff;
-
-	tileinfo.set(2,
-			tile,
-			color,
-			0);
-}
-
-TILE_GET_INFO_MEMBER(toki_ms_state::get_bk2_info)
-{
-	int tile = m_bk2vram[tile_index];
-	int color = (tile >> 12) & 0xf;
-
-	tile &= 0xfff;
-
-	tileinfo.set(3,
-			tile,
-			color,
-			0);
+	code = code_word & 0xfff;
+	color = code_word >> 12;
+	flags = 0;
 }
 
 void toki_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
@@ -368,57 +335,23 @@ void toki_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &
 	x8 = BIT(~color, 7);
 }
 
-void toki_ms_state::video_start()
-{
-	m_tx_tilemap = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(toki_ms_state::get_tile_info)), TILEMAP_SCAN_ROWS, 8, 8, 32, 32);
-	m_bk1_tilemap = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(toki_ms_state::get_bk1_info)), TILEMAP_SCAN_ROWS, 16, 16, 32, 32);
-	m_bk2_tilemap = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(toki_ms_state::get_bk2_info)), TILEMAP_SCAN_ROWS, 16, 16, 32, 32);
-
-	m_bk1_tilemap->set_transparent_pen(15);
-	m_bk2_tilemap->set_transparent_pen(15);
-	m_tx_tilemap->set_transparent_pen(15);
-}
-
 uint32_t toki_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
 	bitmap.fill(m_mod21->black_pen());
-	m_bk1_tilemap->set_scrollx(0, (0x33-m_scrollram[0]) & 0x1ff );
-	m_bk1_tilemap->set_scrolly(0, (511-m_scrollram[1]) & 0x1ff );
-	m_bk2_tilemap->set_scrollx(0, (0x31-m_scrollram[2]) & 0x1ff );
-	m_bk2_tilemap->set_scrolly(0, (511-m_scrollram[3]) & 0x1ff );
-
-	if (m_scrollram[4] & 1)
+	if (BIT(m_mod7->reg(4), 0))
 	{
-		m_bk2_tilemap->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE, 0);
-		m_bk1_tilemap->draw(screen, bitmap, cliprect, 0, 0);
+		m_mod7->draw(LAYER_BK2, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
+		m_mod7->draw(LAYER_BK1, screen, bitmap, cliprect);
 	}
 	else
 	{
-		m_bk1_tilemap->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE, 0);
-		m_bk2_tilemap->draw(screen, bitmap, cliprect, 0, 0);
+		m_mod7->draw(LAYER_BK1, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
+		m_mod7->draw(LAYER_BK2, screen, bitmap, cliprect);
 	}
 	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(1));
-	m_tx_tilemap->draw(screen, bitmap, cliprect, 0, 0);
+	m_mod7->draw(LAYER_TEXT, screen, bitmap, cliprect);
 
 	return 0;
-}
-
-void toki_ms_state::bk1vram_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	COMBINE_DATA(&m_bk1vram[offset]);
-	m_bk1_tilemap->mark_tile_dirty(offset);
-}
-
-void toki_ms_state::bk2vram_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	COMBINE_DATA(&m_bk2vram[offset]);
-	m_bk2_tilemap->mark_tile_dirty(offset);
-}
-
-void toki_ms_state::vram_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	COMBINE_DATA(&m_vram[offset]);
-	m_tx_tilemap->mark_tile_dirty(offset);
 }
 
 void toki_ms_state::tokim_map(address_map &map)
@@ -441,21 +374,21 @@ void toki_ms_state::mod6_install(address_space_installer &space, offs_t start, o
 		space.install_ram(start, start + 0x3ff, m_spriteram.target());
 		break;
 
-	case 0xa: // scroll registers
-		space.install_ram(start, start + 0x00f, m_scrollram.target());
+	case 0xa: // MOD 7 registers
+		space.install_readwrite_handler(start, start + 0x00f,
+				read16sm_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_r)), write16s_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_w)));
 		break;
 
-	case 0xb: // second background and text layers
-		space.install_rom(start, start + 0x7ff, m_bk2vram.target());
-		space.install_write_handler(start, start + 0x7ff, write16s_delegate(*this, FUNC(toki_ms_state::bk2vram_w)));
-		space.install_rom(start + 0x800, start + 0xfff, m_vram.target());
-		space.install_write_handler(start + 0x800, start + 0xfff, write16s_delegate(*this, FUNC(toki_ms_state::vram_w)));
+	case 0xb: // MOD 7 RAM: second background and text layers, first background layer; pin 12 is A12
+	case 0xc:
+	{
+		unsigned const area = select - 0xb;
+		offs_t const base = BIT(lines, 0) << 11;
+		space.install_readwrite_handler(start, end,
+				read16sm_delegate(*this, [this, area, base] (offs_t offset) { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
+				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { m_mod7->write_ram(area, base | offset, data, mem_mask); }, "mod7_ram_w"));
 		break;
-
-	case 0xc: // first background layer
-		space.install_rom(start + 0x800, start + 0xfff, m_bk1vram.target());
-		space.install_write_handler(start + 0x800, start + 0xfff, write16s_delegate(*this, FUNC(toki_ms_state::bk1vram_w)));
-		break;
+	}
 
 	case 0xf: // MOD 1, A1-A3
 		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
@@ -577,6 +510,26 @@ void toki_ms_state::tokim(machine_config &config)
 
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
 	m_mod21->set_screen(m_screen);
+
+	// one word for each tile, the upper halves of the RAM areas; the program writes registers 6 and 7 with no
+	// scroll, bit 0 of register 4 swaps the background layers
+	GAELCO_MS_MOD7(config, m_mod7);
+	m_mod7->set_gfxdecode(m_gfxdecode);
+	m_mod7->set_layer(LAYER_TEXT, 0, 8, 32, 32);
+	m_mod7->set_layer_ram(LAYER_TEXT, 0, 0xc00, 0, 0xc00, 1);
+	m_mod7->set_layer_scroll(LAYER_TEXT, 6, 7, 0x33, -1);
+	m_mod7->set_layer_transparent_pen(LAYER_TEXT, 15);
+	m_mod7->set_tile_callback(LAYER_TEXT, FUNC(toki_ms_state::tx_tile_cb));
+	m_mod7->set_layer(LAYER_BK1, 2, 16, 32, 32);
+	m_mod7->set_layer_ram(LAYER_BK1, 1, 0xc00, 1, 0xc00, 1);
+	m_mod7->set_layer_scroll(LAYER_BK1, 0, 1, 0x33, -1);
+	m_mod7->set_layer_transparent_pen(LAYER_BK1, 15);
+	m_mod7->set_tile_callback(LAYER_BK1, FUNC(toki_ms_state::bk_tile_cb));
+	m_mod7->set_layer(LAYER_BK2, 3, 16, 32, 32);
+	m_mod7->set_layer_ram(LAYER_BK2, 0, 0x800, 0, 0x800, 1);
+	m_mod7->set_layer_scroll(LAYER_BK2, 2, 3, 0x31, -1);
+	m_mod7->set_layer_transparent_pen(LAYER_BK2, 15);
+	m_mod7->set_tile_callback(LAYER_BK2, FUNC(toki_ms_state::bk_tile_cb));
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);

@@ -36,12 +36,12 @@
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod51.h"
 #include "../gaelco/gaelco_ms_mod61.h"
+#include "../gaelco/gaelco_ms_mod7.h"
 
 #include "cpu/m68000/m68000.h"
 
 #include "screen.h"
 #include "speaker.h"
-#include "tilemap.h"
 
 
 namespace {
@@ -56,42 +56,32 @@ public:
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
 		m_mod6(*this, "mod6"),
+		m_mod7(*this, "mod7"),
 		m_gfxdecode(*this, "gfxdecode"),
 		m_screen(*this, "screen"),
-		m_spriteram(*this, "spriteram", 0x1000, ENDIANNESS_BIG),
-		m_videoram(*this, "videoram%u", 1, 0x2000U, ENDIANNESS_BIG)
+		m_spriteram(*this, "spriteram", 0x1000, ENDIANNESS_BIG)
 	{ }
 
 	void shadowwm(machine_config &config) ATTR_COLD;
 
 	void init_gfx() ATTR_COLD;
 
-protected:
-	virtual void video_start() override ATTR_COLD;
-
 private:
+	enum : u8 { LAYER_TEXT, LAYER_FG, LAYER_BG };
+
 	required_device<cpu_device> m_maincpu;
 	required_device<gaelco_ms_mod1_adpcm_device> m_mod1;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
+	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<screen_device> m_screen;
 
 	memory_share_creator<u16> m_spriteram;
-	memory_share_array_creator<u16, 3> m_videoram;
 
-	tilemap_t *m_text_layer = nullptr;
-	tilemap_t *m_foreground = nullptr;
-	tilemap_t *m_background = nullptr;
-
-	TILE_GET_INFO_MEMBER(get_bg_tile_info);
-	TILE_GET_INFO_MEMBER(get_fg_tile_info);
-	TILE_GET_INFO_MEMBER(get_tx_tile_info);
-	void bg_videoram_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
-	void fg_videoram_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
-	void tx_videoram_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
-	void scroll_w(offs_t offset, u16 data);
+	void tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
+	void tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	u32 sprite_priority(u8 attr, u8 color);
@@ -101,70 +91,18 @@ private:
 };
 
 
-void shadoww_ms_state::video_start()
+void shadoww_ms_state::tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	m_background = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(shadoww_ms_state::get_bg_tile_info)), TILEMAP_SCAN_ROWS, 16, 16, 64, 32);
-	m_foreground = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(shadoww_ms_state::get_fg_tile_info)), TILEMAP_SCAN_ROWS, 16, 16, 64, 32);
-	m_text_layer = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(shadoww_ms_state::get_tx_tile_info)), TILEMAP_SCAN_ROWS, 8, 8, 32, 32);
-
-	m_foreground->set_transparent_pen(15);
-	m_text_layer->set_transparent_pen(15);
+	code = code_word & 0x07ff;
+	color = (attr_word & 0xf0) >> 4;
+	flags = 0;
 }
 
-TILE_GET_INFO_MEMBER(shadoww_ms_state::get_bg_tile_info)
+void shadoww_ms_state::tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	uint16_t const *const videoram1 = &m_videoram[2][0x0800];
-	uint16_t const *const videoram2 = m_videoram[2];
-	tileinfo.set(1,
-			videoram1[tile_index] & 0x0fff,
-			(videoram2[tile_index] & 0xf0) >> 4,
-			0);
-}
-
-TILE_GET_INFO_MEMBER(shadoww_ms_state::get_fg_tile_info)
-{
-	uint16_t const *const videoram1 = &m_videoram[1][0x0800];
-	uint16_t const *const videoram2 = m_videoram[1];
-	tileinfo.set(2,
-			videoram1[tile_index] & 0x0fff,
-			(videoram2[tile_index] & 0xf0) >> 4,
-			0);
-}
-
-TILE_GET_INFO_MEMBER(shadoww_ms_state::get_tx_tile_info)
-{
-	uint16_t const *const videoram1 = &m_videoram[0][0x0400];
-	uint16_t const *const videoram2 = m_videoram[0];
-	tileinfo.set(0, videoram1[tile_index] & 0x07ff, (videoram2[tile_index] & 0xf0) >> 4, 0);
-}
-
-void shadoww_ms_state::bg_videoram_w(offs_t offset, uint16_t data, uint16_t mem_mask)
-{
-	COMBINE_DATA(&m_videoram[2][offset]);
-	m_background->mark_tile_dirty(offset & 0x07ff);
-}
-
-void shadoww_ms_state::fg_videoram_w(offs_t offset, uint16_t data, uint16_t mem_mask)
-{
-	COMBINE_DATA(&m_videoram[1][offset]);
-	m_foreground->mark_tile_dirty(offset & 0x07ff);
-}
-
-void shadoww_ms_state::tx_videoram_w(offs_t offset, uint16_t data, uint16_t mem_mask)
-{
-	COMBINE_DATA(&m_videoram[0][offset]);
-	m_text_layer->mark_tile_dirty(offset & 0x03ff);
-}
-
-void shadoww_ms_state::scroll_w(offs_t offset, u16 data)
-{
-	switch (offset)
-	{
-	case 0: m_foreground->set_scrollx(0, (0x33 - data) & 0x3ff); break;
-	case 1: m_foreground->set_scrolly(0, ~data & 0x1ff); break;
-	case 2: m_background->set_scrollx(0, (0x31 - data) & 0x3ff); break;
-	case 3: m_background->set_scrolly(0, ~data & 0x1ff); break;
-	}
+	code = code_word & 0x0fff;
+	color = (attr_word & 0xf0) >> 4;
+	flags = 0;
 }
 
 void shadoww_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
@@ -186,10 +124,10 @@ uint32_t shadoww_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bi
 {
 	screen.priority().fill(0, cliprect);
 
-	m_background->draw(screen, bitmap, cliprect, 0, 0);
-	m_foreground->draw(screen, bitmap, cliprect, 0, 1);
+	m_mod7->draw(LAYER_BG, screen, bitmap, cliprect);
+	m_mod7->draw(LAYER_FG, screen, bitmap, cliprect, 0, 1);
 	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(3), screen.priority());
-	m_text_layer->draw(screen, bitmap, cliprect, 0, 0);
+	m_mod7->draw(LAYER_TEXT, screen, bitmap, cliprect);
 
 	return 0;
 }
@@ -209,33 +147,20 @@ void shadoww_ms_state::mod6_install(address_space_installer &space, offs_t start
 		space.install_ram(start, start + 0xfff, m_spriteram.target());
 		break;
 
-	case 0xa: // MOD 7/3 scroll registers
-		space.install_write_handler(start, start + 0x007, write16sm_delegate(*this, FUNC(shadoww_ms_state::scroll_w)));
+	case 0xa: // MOD 7/3 registers
+		space.install_readwrite_handler(start, start + 0x00f,
+				read16sm_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_r)), write16s_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_w)));
 		break;
 
-	case 0xb: // text layer
-		if (!BIT(lines, 0))
-		{
-			space.install_rom(start, end, m_videoram[0].target());
-			space.install_write_handler(start, end, write16s_delegate(*this, FUNC(shadoww_ms_state::tx_videoram_w)));
-		}
-		break;
-
-	case 0xc: // attributes and tile codes of the foreground layer (A12 low) and the background layer
+	case 0xb: // MOD 7/3 RAM: the text layer, the attributes of the 16x16 layers and their codes; pin 12 is A12
+	case 0xc:
 	case 0xd:
 	{
-		offs_t const base = (select == 0xd) ? 0x800 : 0;
-		space.install_rom(start, end, &m_videoram[BIT(lines, 0) + 1][base]);
-		if (BIT(lines, 0))
-		{
-			space.install_write_handler(start, end, write16s_delegate(*this,
-					[this, base] (offs_t offset, u16 data, u16 mem_mask) { bg_videoram_w(base | offset, data, mem_mask); }, "bg_videoram_w"));
-		}
-		else
-		{
-			space.install_write_handler(start, end, write16s_delegate(*this,
-					[this, base] (offs_t offset, u16 data, u16 mem_mask) { fg_videoram_w(base | offset, data, mem_mask); }, "fg_videoram_w"));
-		}
+		unsigned const area = select - 0xb;
+		offs_t const base = BIT(lines, 0) << 11;
+		space.install_readwrite_handler(start, end,
+				read16sm_delegate(*this, [this, area, base] (offs_t offset) { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
+				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { m_mod7->write_ram(area, base | offset, data, mem_mask); }, "mod7_ram_w"));
 		break;
 	}
 
@@ -355,6 +280,25 @@ void shadoww_ms_state::shadowwm(machine_config &config)
 
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
 	m_mod21->set_screen(m_screen);
+
+	// the attributes of the text layer before its codes, those of the foreground and background layers (A12 high) in
+	// the second RAM area and their codes in the third; the program writes registers 6 and 7 with no scroll
+	GAELCO_MS_MOD7(config, m_mod7);
+	m_mod7->set_gfxdecode(m_gfxdecode);
+	m_mod7->set_layer(LAYER_TEXT, 0, 8, 32, 32);
+	m_mod7->set_layer_ram(LAYER_TEXT, 0, 0x400, 0, 0, 1);
+	m_mod7->set_layer_scroll(LAYER_TEXT, 6, 7, 0x35, -1);
+	m_mod7->set_layer_transparent_pen(LAYER_TEXT, 15);
+	m_mod7->set_tile_callback(LAYER_TEXT, FUNC(shadoww_ms_state::tx_tile_cb));
+	m_mod7->set_layer(LAYER_FG, 2, 16, 64, 32);
+	m_mod7->set_layer_ram(LAYER_FG, 2, 0, 1, 0, 1);
+	m_mod7->set_layer_scroll(LAYER_FG, 0, 1, 0x33, -1);
+	m_mod7->set_layer_transparent_pen(LAYER_FG, 15);
+	m_mod7->set_tile_callback(LAYER_FG, FUNC(shadoww_ms_state::tile_cb));
+	m_mod7->set_layer(LAYER_BG, 1, 16, 64, 32);
+	m_mod7->set_layer_ram(LAYER_BG, 2, 0x800, 1, 0x800, 1);
+	m_mod7->set_layer_scroll(LAYER_BG, 2, 3, 0x31, -1);
+	m_mod7->set_tile_callback(LAYER_BG, FUNC(shadoww_ms_state::tile_cb));
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
