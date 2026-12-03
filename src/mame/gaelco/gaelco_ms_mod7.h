@@ -49,7 +49,7 @@ protected:
 	virtual void device_start() override ATTR_COLD;
 
 private:
-	static constexpr unsigned AREA_WORDS = 0x1000;
+	static constexpr unsigned AREA_WORDS = 0x2000;
 
 	struct layer_config
 	{

@@ -29,14 +29,15 @@
     first visible pixel, and its top line is 241 - Y lines after the end of
     the vertical sync pulse, the lines the MOD 4 boards count from: 225 - Y
     lines below the first visible line with vertical PROM 202, 233 - Y with
-    205. With horizontal PROMs 201, 206, 210 and 211 this matches the
+    205. The lines count modulo 256, as the bottom of Secret Agent's title
+    shows. With horizontal PROMs 201, 206, 210 and 211 this matches the
     original games within a pixel horizontally and 2 lines vertically on
     Bad Lands, Black Tiger, Blood Bros., Cabal, Gryzor, Raiden, Secret
     Agent, Shadow Warriors and Toki, and puts the sprites on the ground of
-    Dragon Ninja and Fighting Fantasy. It doesn't fit the games with
-    horizontal PROMs 204 and 207 (Last Duel, Power Spikes and Twin Cobra),
-    whose drivers set corrections. In the cages with a GAL sync generator,
-    whose pin 17 is the vertical sync of the boards (see
+    Dragon Ninja and Fighting Fantasy. With PROM 204 it matches Legend of
+    Hero Tonma exactly, but not Last Duel and Power Spikes, whose drivers
+    set corrections as Twin Cobra's (207) does. In the cages with a GAL sync
+    generator, whose pin 17 is the vertical sync of the boards (see
     gaelco_ms_timing.cpp), it gives the positions fitted for Gals Panic
     exactly, and puts the sprites of Big Karnak, Euro League, Splash, World
     Rally and Xor World within 2 pixels of the positions fitted against
@@ -175,10 +176,13 @@ void gaelco_ms_mod51_device::draw_list(bitmap_ind16 &bitmap, const rectangle &cl
 		for (int wrap = 0; wrap < (m_x_bit8 ? 1 : 2); wrap++)
 		{
 			int const dx = m_origin_x + sx - (wrap << 8);
-			if (priority)
-				gfx.prio_transmask(bitmap, cliprect, code, palette, flipx, flipy, dx, sy, *priority, pmask, m_transmask);
-			else
-				gfx.transmask(bitmap, cliprect, code, palette, flipx, flipy, dx, sy, m_transmask);
+			for (int dy = sy; dy <= cliprect.bottom(); dy += 256)
+			{
+				if (priority)
+					gfx.prio_transmask(bitmap, cliprect, code, palette, flipx, flipy, dx, dy, *priority, pmask, m_transmask);
+				else
+					gfx.transmask(bitmap, cliprect, code, palette, flipx, flipy, dx, dy, m_transmask);
+			}
 		}
 	}
 }

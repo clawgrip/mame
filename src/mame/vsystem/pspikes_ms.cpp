@@ -21,9 +21,9 @@
     - sound
     - positions: the fitted ones of the MOD 4 and MOD 51 boards (see those devices) put the layer 2
       pixels right and the sprites 4 pixels right and 6 lines up, the players above the court; the
-      corrections keep the alignment of the original game. Last Duel, the other game with horizontal
-      PROM 204, needs other corrections, the reason is unknown. The sprite list decoding is unsure too:
-      some sprite texts come out garbled, also on pspikesb
+      corrections keep the alignment of the original game. Of the other games with horizontal PROM 204,
+      Last Duel needs other corrections and Legend of Hero Tonma none, the reason is unknown. The sprite
+      list decoding is unsure too: some sprite texts come out garbled, also on pspikesb
 */
 
 

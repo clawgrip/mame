@@ -5,7 +5,7 @@
     Gaelco Modular System MOD 7 tilemap board
 
     Three tile layers, whose EPROMs are on a MOD 8 board. The CPU board
-    selects three RAM areas of 4K words and eight registers on the board.
+    selects three RAM areas of 8K words and eight registers on the board.
     Six PLDs, programmed for each game, fetch the tiles from the RAM and the
     pixels from the EPROMs (GAL20V8s IC7, IC54 and IC44), latch the tile
     attributes (GAL16V8 IC55) and mix the layers (GAL16V8s IC9 and IC59).
@@ -21,12 +21,16 @@
 
     Toki's board and Automat's MOD 7/8: one word for each tile.
 
+    Legend of Hero Tonma's MOD 7/4: one area for each scrolling layer, with
+    the flips in code bits 14 and 15. The third layer takes the status bar
+    from the first area.
+
     Registers 0-3 and 6-7 hold the X and Y scroll of the layers, which the
     counters run against: the map pixel at the first visible one is a
     constant minus the register. Which pair each layer takes depends on the
-    game; Shadow Warriors, Toki and Automat keep the text layer on registers
-    6 and 7, which their programs write with no scroll. On Toki bit 0 of
-    register 4 swaps the 16x16 layers.
+    game; Shadow Warriors, Toki, Automat and Legend of Hero Tonma keep the
+    text layer or status bar on registers 6 and 7, which their programs write
+    with no scroll. On Toki bit 0 of register 4 swaps the 16x16 layers.
 
     TODO:
     - the scroll constants are fitted to each game, not taken from the video

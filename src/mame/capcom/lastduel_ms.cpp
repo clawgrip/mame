@@ -30,8 +30,9 @@
     - MOD 1 interrupt source
     - positions: the fitted ones of the MOD 4 and MOD 51 boards (see those devices) move the whole
       picture 16 pixels (the text board 12) and one line, which cuts the score line the program moved
-      inwards to fit the visible area; the corrections keep the framing of the original game. Power
-      Spikes, the other game with horizontal PROM 204, needs other corrections, the reason is unknown
+      inwards to fit the visible area; the corrections keep the framing of the original game. Of the
+      other games with horizontal PROM 204, Power Spikes needs other corrections and Legend of Hero
+      Tonma none, the reason is unknown
 */
 
 

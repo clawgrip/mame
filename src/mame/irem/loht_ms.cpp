@@ -8,15 +8,17 @@
     and consists of a multi-board stack in a cage, hence different driver. The boards are drawn
     above the ROM definition.
 
-    The CPU board sees the 16 bytes shared with the MOD 1 sound board (105 decoder PROM, samples
-    in the Z80 EPROM) at I/O 0x00-0x0f and 0x20-0x2f.
+    PCB pictures and DIP switches: https://www.recreativas.org/modular-system-legend-of-hero-tonma-4220-gaelco-sa
+
+    The program is the one of lohtb with the hardware accesses moved. It scrolls two of the three tile
+    layers of the MOD 7/4 board and fixes the third one over the status bar, the first four rows of the
+    front layer. It converts the sprites to a list of 127, and drops the rest: parts of the enemies are
+    missing in the final fight.
 
     TODO:
-    - video is the M72 one, which this program mostly fits; the tilemaps don't scroll (I/O
-      0x1000-0x100e and 0x2000 are written every frame, maybe the MOD 8 registers) and colors are
-      wrong: nothing writes 0xc8000-0xccbff, the program keeps M72 format colors at 0xa2c00
-    - sprites: copying the list at vblank is a guess and they look misplaced
     - clocks
+    - the third tile layer is only shown over the status bar, the reason is unknown (the PLDs of the
+      board are read protected)
 */
 
 #include "emu.h"
@@ -24,14 +26,12 @@
 #include "../gaelco/gaelco_ms_mod1.h"
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod51.h"
+#include "../gaelco/gaelco_ms_mod7.h"
 
 #include "cpu/nec/nec.h"
-#include "video/bufsprite.h"
 
-#include "emupal.h"
 #include "screen.h"
 #include "speaker.h"
-#include "tilemap.h"
 
 
 namespace {
@@ -43,39 +43,29 @@ public:
 		driver_device(mconfig, type, tag),
 		m_maincpu(*this, "maincpu"),
 		m_mod1(*this, "mod1"),
+		m_mod7(*this, "mod7"),
+		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
 		m_gfxdecode(*this, "gfxdecode"),
-		m_palette(*this, "palette"),
-		m_spriteram(*this, "spriteram"),
-		m_videoram(*this, "videoram%u", 1U),
-		m_paletteram(*this, "paletteram%u", 1U)
+		m_spriteram(*this, "spriteram")
 	{ }
 
 	void lohtm(machine_config &config) ATTR_COLD;
 
-protected:
-	virtual void video_start() override ATTR_COLD;
-
 private:
+	enum : u8 { LAYER_FRONT, LAYER_BACK, LAYER_STATUS };
+
 	required_device<cpu_device> m_maincpu;
 	required_device<gaelco_ms_mod1_adpcm_device> m_mod1;
+	required_device<gaelco_ms_mod7_device> m_mod7;
+	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gfxdecode_device> m_gfxdecode;
-	required_device<palette_device> m_palette;
-	required_device<buffered_spriteram16_device> m_spriteram;
-	required_shared_ptr_array<u16, 2> m_videoram;
-	required_shared_ptr_array<u16, 2> m_paletteram;
+	required_shared_ptr<u16> m_spriteram;
 
-	tilemap_t *m_fg_tilemap = nullptr;
-	tilemap_t *m_bg_tilemap = nullptr;
-	tilemap_t *m_bg_pri_tilemap = nullptr; // the same layer, as the sprite priority pass sees it
-
-	template <unsigned Which> u16 palette_r(offs_t offset);
-	template <unsigned Which> void palette_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	template <unsigned Which> void videoram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	template <unsigned Which> TILE_GET_INFO_MEMBER(get_tile_info);
-
-	void draw_sprites(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
+	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
+	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
+	void tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void program_map(address_map &map) ATTR_COLD;
@@ -83,133 +73,31 @@ private:
 };
 
 
-// word 0: fftt tttt tttt tttt, word 1: ---- ---- zz-- pppp (f = flips, t = tile, z = priority, p = palette)
-template <unsigned Which>
-TILE_GET_INFO_MEMBER(loht_ms_state::get_tile_info)
+void loht_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
 {
-	u16 const code = m_videoram[Which][tile_index * 2];
-	u16 const attr = m_videoram[Which][tile_index * 2 + 1];
-
-	tileinfo.set(Which + 1, code & 0x3fff, attr & 0x000f, TILE_FLIPYX(BIT(code, 14, 2)));
-	tileinfo.group = BIT(attr, 6, 2);
+	// code bits 8-11 in attribute bits 0-3, flip Y in bit 6, flip X in bit 7 and X bit 8 in colour byte bit 7
+	code |= (attr & 0x0f) << 8;
+	flipx = BIT(attr, 7);
+	flipy = BIT(attr, 6);
+	x8 = BIT(color, 7);
 }
 
-void loht_ms_state::video_start()
+void loht_ms_state::tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
 {
-	m_fg_tilemap = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(loht_ms_state::get_tile_info<0>)), TILEMAP_SCAN_ROWS, 8, 8, 64, 64);
-	m_bg_tilemap = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(loht_ms_state::get_tile_info<1>)), TILEMAP_SCAN_ROWS, 8, 8, 64, 64);
-	m_bg_pri_tilemap = &machine().tilemap().create(*m_gfxdecode, tilemap_get_info_delegate(*this, FUNC(loht_ms_state::get_tile_info<1>)), TILEMAP_SCAN_ROWS, 8, 8, 64, 64);
-
-	m_fg_tilemap->set_transmask(0, 0xffff, 0x0001);
-	m_fg_tilemap->set_transmask(1, 0x00ff, 0xff01);
-	m_fg_tilemap->set_transmask(2, 0x0001, 0xffff);
-	m_fg_tilemap->set_transmask(3, 0x0001, 0xffff);
-
-	// group 2 background tiles are drawn with the low priority tiles, but their pens 1-15 still go over the sprites
-	m_bg_tilemap->set_transmask(0, 0xffff, 0x0000);
-	m_bg_tilemap->set_transmask(1, 0x00ff, 0xff00);
-	m_bg_tilemap->set_transmask(2, 0xffff, 0x0000);
-	m_bg_tilemap->set_transmask(3, 0x0001, 0xfffe);
-
-	m_bg_pri_tilemap->set_transmask(0, 0xffff, 0x0000);
-	m_bg_pri_tilemap->set_transmask(1, 0x00ff, 0xff00);
-	m_bg_pri_tilemap->set_transmask(2, 0x0001, 0xfffe);
-	m_bg_pri_tilemap->set_transmask(3, 0x0001, 0xfffe);
-
-	m_fg_tilemap->set_scrolldy(-128, -128);
-	m_bg_tilemap->set_scrolldy(-128, -128);
-	m_bg_pri_tilemap->set_scrolldy(-128, -128);
-}
-
-template <unsigned Which>
-void loht_ms_state::videoram_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	COMBINE_DATA(&m_videoram[Which][offset]);
-	if (Which)
-	{
-		m_bg_tilemap->mark_tile_dirty(offset >> 1);
-		m_bg_pri_tilemap->mark_tile_dirty(offset >> 1);
-	}
-	else
-	{
-		m_fg_tilemap->mark_tile_dirty(offset >> 1);
-	}
-}
-
-// 5 bits per gun in separate blocks, A9 isn't decoded
-template <unsigned Which>
-u16 loht_ms_state::palette_r(offs_t offset)
-{
-	return m_paletteram[Which][offset & ~0x100] | 0xffe0;
-}
-
-template <unsigned Which>
-void loht_ms_state::palette_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	offset &= ~0x100;
-	COMBINE_DATA(&m_paletteram[Which][offset]);
-
-	offset &= 0x0ff;
-	m_palette->set_pen_color((Which << 8) + offset,
-			pal5bit(m_paletteram[Which][offset + 0x000]),
-			pal5bit(m_paletteram[Which][offset + 0x200]),
-			pal5bit(m_paletteram[Which][offset + 0x400]));
-}
-
-void loht_ms_state::draw_sprites(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
-{
-	u16 const *const spriteram = m_spriteram->buffer();
-
-	// the list is drawn backwards for the priority buffer
-	u16 spritelist[0x200 / 4]; // one entry per 4 words of sprite RAM at most
-	unsigned count = 0;
-	for (unsigned i = 0, w = 0; i < m_spriteram->length(); i += w * 4)
-	{
-		spritelist[count++] = i;
-		w = 1 << BIT(spriteram[i + 2], 14, 2);
-	}
-
-	while (count)
-	{
-		unsigned const offs = spritelist[--count];
-		u16 const code = spriteram[offs + 1];
-		u16 const attr = spriteram[offs + 2];
-		u32 const color = attr & 0x0f;
-		bool const flipx = BIT(attr, 11);
-		bool const flipy = BIT(attr, 10);
-		int const w = 1 << BIT(attr, 14, 2);
-		int const h = 1 << BIT(attr, 12, 2);
-		int const sx = -256 + (spriteram[offs + 3] & 0x3ff);
-		int const sy = 384 - (spriteram[offs + 0] & 0x1ff) - 16 * h;
-
-		for (int x = 0; x < w; x++)
-		{
-			for (int y = 0; y < h; y++)
-			{
-				u32 const c = code + 8 * (flipx ? (w - 1 - x) : x) + (flipy ? (h - 1 - y) : y);
-				m_gfxdecode->gfx(0)->prio_transmask(bitmap, cliprect, c, color, flipx, flipy, sx + 16 * x, sy + 16 * y, screen.priority(), ~1, m_mod51->transmask());
-			}
-		}
-	}
+	// flip X and Y in code bits 14 and 15
+	code = code_word & 0x3fff;
+	color = attr_word & 0x0f;
+	flags = TILE_FLIPYX(BIT(code_word, 14, 2));
 }
 
 u32 loht_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	screen.priority().fill(0, cliprect);
+	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect);
+	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
+	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
 
-	// prepare the screen priority for the sprites
-	m_bg_pri_tilemap->draw(screen, bitmap, cliprect, TILEMAP_DRAW_LAYER0, 1);
-	m_fg_tilemap->draw(screen, bitmap, cliprect, TILEMAP_DRAW_LAYER0, 1);
-
-	// low priority tiles
-	m_bg_tilemap->draw(screen, bitmap, cliprect, TILEMAP_DRAW_LAYER1, 0);
-	m_fg_tilemap->draw(screen, bitmap, cliprect, TILEMAP_DRAW_LAYER1, 0);
-
-	// high priority tiles
-	m_bg_tilemap->draw(screen, bitmap, cliprect, TILEMAP_DRAW_LAYER0, 0);
-	m_fg_tilemap->draw(screen, bitmap, cliprect, TILEMAP_DRAW_LAYER0, 0);
-
-	draw_sprites(screen, bitmap, cliprect);
+	// the status bar covers the sprites
+	m_mod7->draw(LAYER_STATUS, screen, bitmap, cliprect & rectangle(cliprect.left(), cliprect.right(), 0, 31));
 
 	return 0;
 }
@@ -218,19 +106,22 @@ u32 loht_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, co
 void loht_ms_state::program_map(address_map &map)
 {
 	map(0x00000, 0x7ffff).rom();
-	map(0x80000, 0x803ff).ram().share("spriteram");
-	map(0xa0000, 0xa3fff).ram();
-	map(0xaa800, 0xaafff).ram();
-	map(0xc8000, 0xc8bff).rw(FUNC(loht_ms_state::palette_r<0>), FUNC(loht_ms_state::palette_w<0>)).share(m_paletteram[0]);
-	map(0xcc000, 0xccbff).rw(FUNC(loht_ms_state::palette_r<1>), FUNC(loht_ms_state::palette_w<1>)).share(m_paletteram[1]);
-	map(0xd0000, 0xd3fff).ram().w(FUNC(loht_ms_state::videoram_w<0>)).share(m_videoram[0]);
-	map(0xd8000, 0xdbfff).ram().w(FUNC(loht_ms_state::videoram_w<1>)).share(m_videoram[1]);
+	// the V30 sees the bytes of each word swapped
+	map(0x80000, 0x803ff).lrw8(NAME([this] (offs_t offset) -> u8 { return m_mod21->green_red_r(offset ^ 1); }), NAME([this] (offs_t offset, u8 data) { m_mod21->green_red_w(offset ^ 1, data); }));
+	map(0x80400, 0x807ff).lrw8(NAME([this] (offs_t offset) -> u8 { return m_mod21->blue_r(offset ^ 1); }), NAME([this] (offs_t offset, u8 data) { m_mod21->blue_w(offset ^ 1, data); }));
+	map(0xa0000, 0xa7fff).ram();
+	map(0xaa000, 0xaa3ff).ram().share(m_spriteram);
+	map(0xd0000, 0xd3fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<0>), FUNC(gaelco_ms_mod7_device::ram_w<0>));
+	map(0xd8000, 0xdbfff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>));
+	map(0xdc000, 0xdffff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<2>), FUNC(gaelco_ms_mod7_device::ram_w<2>));
 	map(0xffff0, 0xfffff).rom();
 }
 
 void loht_ms_state::io_map(address_map &map)
 {
 	map(0x0000, 0x000f).mirror(0x0020).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
+	map(0x1000, 0x100f).rw(m_mod7, FUNC(gaelco_ms_mod7_device::regs_r), FUNC(gaelco_ms_mod7_device::regs_w));
+	map(0x2000, 0x2000).lw8(NAME([this] (u8 data) { m_maincpu->set_input_line(0, CLEAR_LINE); })); // interrupt acknowledge, the last write of the interrupt routine
 }
 
 
@@ -267,23 +158,19 @@ static INPUT_PORTS_START( lohtm )
 	PORT_DIPSETTING(    0x00, DEF_STR( Free_Play ) )
 	// coin mode 2
 	PORT_DIPNAME( 0x30, 0x30, DEF_STR( Coin_A ) ) PORT_CONDITION("SW2", 0x04, EQUALS, 0x00) PORT_DIPLOCATION("SW1:4,3")
-	PORT_DIPSETTING(    0x00, DEF_STR( 5C_1C ) )
+	PORT_DIPSETTING(    0x00, DEF_STR( 4C_1C ) )
 	PORT_DIPSETTING(    0x10, DEF_STR( 3C_1C ) )
 	PORT_DIPSETTING(    0x20, DEF_STR( 2C_1C ) )
 	PORT_DIPSETTING(    0x30, DEF_STR( 1C_1C ) )
 	PORT_DIPNAME( 0xc0, 0xc0, DEF_STR( Coin_B ) ) PORT_CONDITION("SW2", 0x04, EQUALS, 0x00) PORT_DIPLOCATION("SW1:2,1")
 	PORT_DIPSETTING(    0xc0, DEF_STR( 1C_2C ) )
 	PORT_DIPSETTING(    0x80, DEF_STR( 1C_3C ) )
-	PORT_DIPSETTING(    0x40, DEF_STR( 1C_5C ) )
+	PORT_DIPSETTING(    0x40, DEF_STR( 1C_4C ) )
 	PORT_DIPSETTING(    0x00, DEF_STR( 1C_6C ) )
 
-	PORT_START("SW2") // MOD 1 YM2203 #2 port A
-	PORT_DIPNAME( 0x01, 0x01, DEF_STR( Flip_Screen ) ) PORT_DIPLOCATION("SW2:8")
-	PORT_DIPSETTING(    0x01, DEF_STR( Off ) )
-	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
-	PORT_DIPNAME( 0x02, 0x00, DEF_STR( Cabinet ) ) PORT_DIPLOCATION("SW2:7")
-	PORT_DIPSETTING(    0x00, DEF_STR( Upright ) )
-	PORT_DIPSETTING(    0x02, DEF_STR( Cocktail ) )
+	PORT_START("SW2") // MOD 1 YM2203 #2 port A, the program forces the unused switches
+	PORT_DIPUNUSED_DIPLOC( 0x01, 0x01, "SW2:8" ) // flip screen in the original game
+	PORT_DIPUNUSED_DIPLOC( 0x02, 0x00, "SW2:7" ) // cabinet type in the original game
 	PORT_DIPNAME( 0x04, 0x04, "Coin Mode" ) PORT_DIPLOCATION("SW2:6")
 	PORT_DIPSETTING(    0x04, "Mode 1" )
 	PORT_DIPSETTING(    0x00, "Mode 2" )
@@ -291,14 +178,12 @@ static INPUT_PORTS_START( lohtm )
 	PORT_DIPSETTING(    0x00, DEF_STR( Easy ) )
 	PORT_DIPSETTING(    0x18, DEF_STR( Normal ) )
 	PORT_DIPSETTING(    0x10, DEF_STR( Hard ) )
-	PORT_DIPSETTING(    0x08, DEF_STR( Hardest ) )
-	PORT_DIPNAME( 0x20, 0x20, "Stop Mode" ) PORT_DIPLOCATION("SW2:3") // in stop mode, press 2 to stop and 1 to restart
-	PORT_DIPSETTING(    0x20, DEF_STR( Off ) )
-	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
+	PORT_DIPSETTING(    0x08, DEF_STR( Very_Hard ) )
+	PORT_DIPUNUSED_DIPLOC( 0x20, 0x20, "SW2:3" ) // stop mode in the original game
 	PORT_DIPNAME( 0x40, 0x40, "Invulnerability" ) PORT_DIPLOCATION("SW2:2")
 	PORT_DIPSETTING(    0x40, DEF_STR( Off ) )
 	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
-	PORT_SERVICE_DIPLOC( 0x80, IP_ACTIVE_LOW, "SW2:1" )
+	PORT_DIPUNUSED_DIPLOC( 0x80, 0x80, "SW2:1" ) // service mode in the original game
 INPUT_PORTS_END
 
 
@@ -325,36 +210,52 @@ static const gfx_layout spritelayout =
 };
 
 static GFXDECODE_START( gfx_loht_ms )
-	GFXDECODE_ENTRY( "sprites", 0, spritelayout,   0, 16 )
-	GFXDECODE_ENTRY( "tiles0",  0, tilelayout,   256, 16 )
-	GFXDECODE_ENTRY( "tiles1",  0, tilelayout,   256, 16 )
+	GFXDECODE_ENTRY( "sprites", 0, spritelayout, 0x100, 16 )
+	GFXDECODE_ENTRY( "tiles0",  0, tilelayout,   0x000, 16 )
+	GFXDECODE_ENTRY( "tiles1",  0, tilelayout,   0x000, 16 )
 GFXDECODE_END
 
 
 void loht_ms_state::lohtm(machine_config &config)
 {
 	// basic machine hardware
-	V30(config, m_maincpu, 8'000'000); // unknown clock
+	V30(config, m_maincpu, 20_MHz_XTAL / 2); // 8 MHz part, divisor unknown
 	m_maincpu->set_addrmap(AS_PROGRAM, &loht_ms_state::program_map);
 	m_maincpu->set_addrmap(AS_IO, &loht_ms_state::io_map);
 
 	// video hardware
-	BUFFERED_SPRITERAM16(config, m_spriteram);
-
 	screen_device &screen(SCREEN(config, "screen"));
-	screen.set_raw(28_MHz_XTAL / 4, 450, 92, 448, 278, 0, 256); // MOD 21/1 PROMs 204 and 209, the horizontal position is a guess
+	screen.set_raw(28_MHz_XTAL / 4, 450, 0, 356, 278, 0, 256); // MOD 21/1 PROMs 204 and 209
 	screen.set_screen_update(FUNC(loht_ms_state::screen_update));
-	screen.set_palette(m_palette);
-	screen.screen_vblank().set_inputline(m_maincpu, 0);
-	screen.screen_vblank().append(m_spriteram, FUNC(buffered_spriteram16_device::vblank_copy_rising));
+	screen.set_palette(m_mod21);
+	screen.screen_vblank().set_inputline(m_maincpu, 0, ASSERT_LINE);
 
-	GFXDECODE(config, m_gfxdecode, m_palette, gfx_loht_ms);
+	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_loht_ms);
+
+	GAELCO_MS_MOD21(config, m_mod21, 28_MHz_XTAL);
+	m_mod21->set_screen(screen);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	PALETTE(config, m_palette).set_entries(512);
+	m_mod51->set_timing(m_mod21);
+	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->set_sprite_callback(FUNC(loht_ms_state::sprite_cb));
 
-	gaelco_ms_mod21_device &mod21(GAELCO_MS_MOD21(config, "mod21", 28_MHz_XTAL));
-	mod21.set_screen(screen);
+	GAELCO_MS_MOD7(config, m_mod7);
+	m_mod7->set_gfxdecode(m_gfxdecode);
+	m_mod7->set_layer(LAYER_FRONT, 1, 8, 64, 64);
+	m_mod7->set_layer_ram(LAYER_FRONT, 0, 0, 0, 1, 2);
+	m_mod7->set_layer_scroll(LAYER_FRONT, 2, 3, 79, -1);
+	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
+	m_mod7->set_tile_callback(LAYER_FRONT, FUNC(loht_ms_state::tile_cb));
+	m_mod7->set_layer(LAYER_BACK, 2, 8, 64, 64);
+	m_mod7->set_layer_ram(LAYER_BACK, 1, 0, 1, 1, 2);
+	m_mod7->set_layer_scroll(LAYER_BACK, 0, 1, 79, -1);
+	m_mod7->set_tile_callback(LAYER_BACK, FUNC(loht_ms_state::tile_cb));
+	m_mod7->set_layer(LAYER_STATUS, 1, 8, 64, 64);
+	m_mod7->set_layer_ram(LAYER_STATUS, 0, 0, 0, 1, 2);
+	m_mod7->set_layer_scroll(LAYER_STATUS, 6, 7, 83, -1);
+	m_mod7->set_layer_transparent_pen(LAYER_STATUS, 15);
+	m_mod7->set_tile_callback(LAYER_STATUS, FUNC(loht_ms_state::tile_cb));
 
 	// sound hardware
 	SPEAKER(config, "mono").front_center();
@@ -424,30 +325,30 @@ void loht_ms_state::lohtm(machine_config &config)
  |           :::::::: <- Jumpers                                                   |
  |          ________________  ________________  ________________  ________________ |
  | _______  |               | |               | |               | |               ||
- | 74LS175N | EMPTY         | | EMPTY         | | EMPTY         | | EMPTY         ||
+ | 74LS157N | EMPTY         | | EMPTY         | | EMPTY         | | EMPTY         ||
  |          |_______________| |_______________| |_______________| |_______________||
  | _______  ________________  ________________  ________________  ________________ |
- | 74LS175N |               | |               | |               | |               ||
+ | 74LS157N |               | |               | |               | |               ||
  |          | EMPTY         | | EMPTY         | | EMPTY         | | EMPTY         ||
  | _______  |_______________| |_______________| |_______________| |_______________||
- | 74LS175N ________________  ________________  ________________  ________________ |
+ | 74LS157N ________________  ________________  ________________  ________________ |
  |          |               | |               | |               | |               ||
  | _______  | EMPTY         | | EMPTY         | | EMPTY         | | EMPTY         ||
- | 74LS175N |_______________| |_______________| |_______________| |_______________||
+ | 74LS157N |_______________| |_______________| |_______________| |_______________||
  |          ________________  ________________  ________________  ________________ |
  | _______  |               | |               | |               | |               ||
- | 74LS175N | EMPTY         | | EMPTY         | | EMPTY         | | EMPTY         ||
+ | 74LS157N | EMPTY         | | EMPTY         | | EMPTY         | | EMPTY         ||
  |          |_______________| |_______________| |_______________| |_______________||
  |          ________________  ________________  ________________  ________________ |
  | _______  |               | |               | |               | |               ||
- | 74LS175N | EMPTY         | | EMPTY         | | EMPTY         | | EMPTY         ||
+ | 74LS157N | EMPTY         | | EMPTY         | | EMPTY         | | EMPTY         ||
  |          |_______________| |_______________| |_______________| |_______________||
  |          ________________  ________________  ________________  ________________ |
  | _______  |               | |               | |               | |               ||
- | 74LS175N | LG 802        | | LG 804        | | LG 806        | | LG 808        ||
+ | 74LS157N | LG 802        | | LG 804        | | LG 806        | | LG 808        ||
  |          |_______________| |_______________| |_______________| |_______________||
  | _______  ________________  ________________  ________________  ________________ |
- | 74LS175N |               | |               | |               | |               ||
+ | 74LS157N |               | |               | |               | |               ||
  |          | LG 801        | | LG 803        | | LG 805        | | LG 807        ||
  |          |_______________| |_______________| |_______________| |_______________||
  |  _____________________________      _______  _________________________________  |
@@ -458,7 +359,7 @@ void loht_ms_state::lohtm(machine_config &config)
  _____________________________________________       ______________________________________________
  |             _______________              __|_     |                                             |
  |             |              |             |   |    |                                             |
- |             | KM62245AP-10 |             |   |    |  ________   _______  ________               |
+ |             | KM62256AP-10 |             |   |    |  ________   _______  ________               |
  |             |______________|   _______   |   |    |  |_EMPTY_| |_EMPTY_| |_EMPTY_|              |
  |  _______   ________________    74LS138N  |   |    |                                             |
  | 74LS367AN  |               |             |   |    |                                             |
@@ -474,7 +375,7 @@ void loht_ms_state::lohtm(machine_config &config)
  |            |_______________|             |   |    |                                             |
  |             _______________              |   |    |                                             |
  |             |              |   _______   |___|    |  ________   _______  ________               |
- |  _______    | KM62245AP-10 |   74LS245N    |      |  74LS74AN    XTAL    74LS367AN              |
+ |  _______    | KM62256AP-10 |   74LS245N    |      |  74LS74AN    XTAL    74LS367AN              |
  |  GAL16V8    |______________|               |      |            28.00000 MHz                     |
  |    686     ________________                |      |                                             |
  |  _______   |               |   _______     |      |  ________   _______  ________               |
@@ -490,9 +391,9 @@ void loht_ms_state::lohtm(machine_config &config)
  |  74LS373N  |_______________|   _______     |      |                                           |   |
  |___________________________     74LS32N     |      |                                           |   |
  ||_________________ _______ |                |      |  ________   _______  ________   ________  |   |
- |||                |74LS737N|    _______     |      |  74LS298P  74LS298P  74LS298P   74LS174N  |   |
+ |||                |74LS373N|    _______     |      |  74LS298P  74LS298P  74LS298P   74LS174N  |   |
  ||| NEC V30        |_______ |    74LS20N     |      |                                           |   |
- |||________________|74LS737N|                |      |                                           |   |
+ |||________________|74LS373N|                |      |                                           |   |
  ||__________________________|                |      |  ________   _______  ________   ________  |   |
  |  _______  ______  _______      _______     |      |  74LS245N  74LS245N  |74LS08P   74LS174N  |   |
  |  |74S74N   XTAL  74LS368AN     74LS132N    |      |                                           |___|
@@ -619,13 +520,13 @@ ROM_START( lohtm ) // really similar to lohtb, even if it runs on 'Modular Hardw
 	ROM_LOAD( "5_lg_506.ic21",  0x50000, 0x10000, CRC(464d8579) SHA1(b5981f4865ee5439f0e330091927e6d97d29933f) )
 	ROM_LOAD( "5_lg_508.ic27",  0x70000, 0x10000, CRC(a73568c7) SHA1(8fe1867256708cc1ed76d1bed5566b1852b47c40) )
 
-	ROM_REGION( 0x040000, "tiles0", ROMREGION_INVERT ) // tiles #1
+	ROM_REGION( 0x040000, "tiles0", 0 ) // tiles #1
 	ROM_LOAD( "8_lg_801.ic15",  0x00000, 0x10000, CRC(359f17d4) SHA1(2875ba48395e7faa1a58404475be936dcca45ed1) )
 	ROM_LOAD( "8_lg_803.ic22",  0x10000, 0x10000, CRC(73391e8a) SHA1(53ca89b8a10895f817ecdb9fa5eef462edb94ae6) )
 	ROM_LOAD( "8_lg_805.ic30",  0x20000, 0x10000, CRC(7096d390) SHA1(f4a16bf8aef7a1a65619ab022cbdb67d2f191888) )
 	ROM_LOAD( "8_lg_807.ic37",  0x30000, 0x10000, CRC(1c113901) SHA1(3d4ce2ac6cdad0e1b0a21ffb062f9c92700adcf4) )
 
-	ROM_REGION( 0x040000, "tiles1", ROMREGION_INVERT ) // tiles #2
+	ROM_REGION( 0x040000, "tiles1", 0 ) // tiles #2
 	ROM_LOAD( "8_lg_802.ic14",  0x00000, 0x10000, CRC(4d5e9b53) SHA1(3e3977bab7a66ed0171afcd555d181960e338749) )
 	ROM_LOAD( "8_lg_804.ic21",  0x10000, 0x10000, CRC(4f75a26a) SHA1(79c09a1ad3a6f9cfbd07cb527bbd89d2478ce582) )
 	ROM_LOAD( "8_lg_806.ic29",  0x20000, 0x10000, CRC(34854262) SHA1(37436c12579fb41d22a1596b495f065959c14a26) )
@@ -655,4 +556,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 1989, lohtm, loht, lohtm, lohtm, loht_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Legend of Hero Tonma (Gaelco bootleg, Modular System)", MACHINE_NOT_WORKING | MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
+GAME( 1989, lohtm, loht, lohtm, lohtm, loht_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Legend of Hero Tonma (Gaelco bootleg, Modular System)", MACHINE_SUPPORTS_SAVE )
