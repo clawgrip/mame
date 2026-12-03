@@ -196,7 +196,7 @@ void euroleag_ms_state::sub_map(address_map &map)
 {
 	map(0x0000, 0xbfff).rom();
 	map(0xc000, 0xcfff).ram();
-	map(0xd000, 0xd7ff).ram().share(m_spriteram);
+	map(0xd000, 0xd3ff).ram().share(m_spriteram);
 	map(0xd800, 0xdfff).ram();
 	map(0xe000, 0xe7ff).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::palette8_r), FUNC(gaelco_ms_mod9_device_base::palette8_w));
 	map(0xe800, 0xefff).rom();
