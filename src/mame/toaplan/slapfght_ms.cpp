@@ -13,7 +13,7 @@
     MOD 21/1 - 20 MHz XTAL + logic.
     MOD 1 - Sound board (Z08400BPS, 2 x YM2203C). 2 8-dips banks.
     MOD 51/1 - Sprite board, has logic + 4 ROMs.
-    MOD 4/2 - Tilemap board, has logic + 2 ROMs.
+    MOD 4/2 - Tilemap board, has logic + 2 ROMs, long thin sub-board (C0424) with no chips, just routing along one edge.
     MOD 4/2 - Tilemap board, has logic + 4 ROMs, long thin sub-board (C0425) with no chips, just routing along one edge.
 
     The decoder PROM on the CPU sub board (P0312) maps the CPU address space in 256 byte areas from
@@ -28,9 +28,20 @@
     which the playfield board takes with the Y scroll at 0xe822. The text layer board takes its
     scroll from 0xe820-0xe823 with the bank bit set.
 
+    The NMI has to come at the start of the vertical blank, like the interrupt: the copy takes 28 of
+    its 42 lines. The sub board seems to join both CPU pins.
+
+    The visible area is smaller than the one of the original game (296 x 240), so the program moves the
+    weapon bar from text column 1 to 4. Its text is then all in columns 4-35 and rows 3-30.
+
     TODO:
-    - the NMI source is unknown, once per frame with the vblank interrupt fits the program;
-    - sound IRQs once testable;
+    - check that the INT and NMI pins are joined, the photos of the sub board aren't clear;
+    - positions: the fitted ones of the MOD 4 and MOD 51 boards (see those devices) cut 2 pixels and one
+      line of the weapon bar; the corrections show those columns and rows whole. Last Duel, the other
+      game with vertical PROM 203, needs the same line, the reason is unknown. The screen test of a real
+      board would tell: the top line of its crosshatch is at the edge of the picture with the corrections
+      and 2 pixels below it without them;
+    - MOD 1 interrupt source;
     - flip screen, which the program supports;
     - derive from slapfght_state (slapfght.cpp) once all the common points and differences are verified.
 */
@@ -102,6 +113,7 @@ private:
 
 	u8 m_fix_scroll[4] = { };
 
+	void set_irq_lines(int state);
 	void vblank_irq(int state);
 	u8 irq_ack_r();
 	void irq_ack_w(u8 data);
@@ -146,26 +158,29 @@ uint32_t slapfght_ms_state::screen_update(screen_device &screen, bitmap_ind16 &b
 }
 
 
+void slapfght_ms_state::set_irq_lines(int state)
+{
+	m_maincpu->set_input_line(INPUT_LINE_NMI, state);
+	m_maincpu->set_input_line(0, state);
+}
+
 void slapfght_ms_state::vblank_irq(int state)
 {
 	if (state)
-	{
-		m_maincpu->set_input_line(0, ASSERT_LINE);
-		m_maincpu->pulse_input_line(INPUT_LINE_NMI, attotime::zero);
-	}
+		set_irq_lines(ASSERT_LINE);
 }
 
 u8 slapfght_ms_state::irq_ack_r()
 {
 	if (!machine().side_effects_disabled())
-		m_maincpu->set_input_line(0, CLEAR_LINE);
+		set_irq_lines(CLEAR_LINE);
 
 	return 0xff;
 }
 
 void slapfght_ms_state::irq_ack_w(u8 data)
 {
-	m_maincpu->set_input_line(0, CLEAR_LINE);
+	set_irq_lines(CLEAR_LINE);
 }
 
 void slapfght_ms_state::sound_reset_w(int state)
@@ -386,7 +401,7 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 
 	// video hardware
 	SCREEN(config, m_screen);
-	m_screen->set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 16, 240); // MOD 21/1 PROMs 201 and 203, the vertical position is a guess
+	m_screen->set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 16, 240); // MOD 21/1 PROMs 201 and 203
 	m_screen->set_screen_update(FUNC(slapfght_ms_state::screen_update));
 	m_screen->screen_vblank().set(FUNC(slapfght_ms_state::vblank_irq));
 	m_screen->set_palette(m_mod21);
@@ -398,6 +413,7 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
+	m_mod51->set_position_correction(0, -1); // see the TODO
 	m_mod51->set_list(128, 0, false); // no colour bytes
 	m_mod51->list_r().set([this] (offs_t offset) { return m_spriteram[offset]; });
 	m_mod51->set_sprite_callback(FUNC(slapfght_ms_state::sprite_cb));
@@ -405,6 +421,7 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 	GAELCO_MS_MOD4(config, m_mod4_pf);
 	m_mod4_pf->set_palette(m_mod21);
 	m_mod4_pf->set_timing(m_mod21);
+	m_mod4_pf->set_scroll_correction(-2, 1); // see the TODO
 	m_mod4_pf->set_color_base(0x100); // the program writes the same colours at 0x100 and 0x200
 	m_mod4_pf->set_tile_size(8);
 	m_mod4_pf->set_layout(TILEMAP_SCAN_ROWS, 64, 32);
@@ -412,6 +429,7 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 	GAELCO_MS_MOD4(config, m_mod4_fix);
 	m_mod4_fix->set_palette(m_mod21);
 	m_mod4_fix->set_timing(m_mod21);
+	m_mod4_fix->set_scroll_correction(-2, 1);
 	m_mod4_fix->set_tile_size(8);
 	m_mod4_fix->set_planes(2);
 	m_mod4_fix->set_layout(TILEMAP_SCAN_ROWS, 64, 32);

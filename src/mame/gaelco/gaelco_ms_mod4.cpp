@@ -51,7 +51,9 @@
     The vertical formula also gives the values Blood Bros. and Power
     Spikes write to make up for it (-1 and -9). It doesn't fit the games
     with horizontal PROMs 204 and 207 (Last Duel, Power Spikes and Twin
-    Cobra), whose drivers set corrections.
+    Cobra), and is a line short with vertical PROM 203 (Last Duel and Slap
+    Fight) and 2 pixels off on Slap Fight's boards, the only ones with the
+    P0400 PAL. Those drivers set corrections.
 
     TODO:
     - how the RAM is organised: the games scan it in different orders, maybe
