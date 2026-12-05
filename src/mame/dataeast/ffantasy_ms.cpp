@@ -104,8 +104,8 @@
       each board's RAM area; whether the bands of the X values follow the screen lines or the tile map
     - which board applies Dragon Ninja's priority values: its back board has a GAL16V8 (403) instead of
       the P0403 PAL16R8 of the other boards, with four more outputs
-    - Automat: how the MOD 7/8 board counts the scroll values (the 48 and 50 pixels are fitted to the
-      original game), and the meaning of 0x400008-0x40000f
+    - Automat: the scroll corrections of the tile layers, fitted to the original game, and the meaning of
+      0x400008-0x40000f
     - clocks: the MOD 1 boards have no crystal
 */
 
@@ -118,6 +118,7 @@
 #include "../gaelco/gaelco_ms_mod51.h"
 #include "../gaelco/gaelco_ms_mod61.h"
 #include "../gaelco/gaelco_ms_mod7.h"
+#include "../gaelco/gaelco_ms_mod8.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -169,21 +170,20 @@ class automat_ms_state : public dec0_ms_state
 public:
 	automat_ms_state(const machine_config &mconfig, device_type type, const char *tag) :
 		dec0_ms_state(mconfig, type, tag),
-		m_mod7(*this, "mod7")
+		m_mod7(*this, "mod7"),
+		m_mod8(*this, "mod8")
 	{ }
 
 	void automatm(machine_config &config) ATTR_COLD;
 
 private:
-	enum : u8 { TX, PF1, PF2 };
+	enum : u8 { PF2, PF1, TX };
 
 	required_device<gaelco_ms_mod7_device> m_mod7;
+	required_device<gaelco_ms_mod8_device> m_mod8;
 
 	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 
-	void tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
-	void pf1_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
-	void pf2_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 };
 
@@ -264,34 +264,11 @@ void dec0_ms_state::install_mod1(address_space_installer &space, offs_t start, o
 }
 
 
-void automat_ms_state::tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	// MOD 8 EPROM lines A11-A14 take character bits 10, 11, 8 and 9
-	code = bitswap<12>(code_word, 9, 8, 11, 10, 7, 6, 5, 4, 3, 2, 1, 0);
-	color = code_word >> 12;
-	flags = 0;
-}
-
-void automat_ms_state::pf1_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	// tile bits 8-10 on MOD 8 EPROM lines A13-A15, above the lines that pick the quarter
-	code = (code_word & 0x0ff) | ((code_word & 0x700) << 2);
-	color = code_word >> 12;
-	flags = 0;
-}
-
-void automat_ms_state::pf2_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	code = (code_word & 0x0ff) | ((code_word & 0x300) << 2);
-	color = code_word >> 12;
-	flags = 0;
-}
-
 uint32_t automat_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
 	m_mod7->draw(PF2, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
 	m_mod7->draw(PF1, screen, bitmap, cliprect);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(3));
+	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
 	m_mod7->draw(TX, screen, bitmap, cliprect);
 	return 0;
 }
@@ -655,45 +632,8 @@ static GFXDECODE_START( gfx_ffantasy_ms )
 	GFXDECODE_ENTRY( "sprites", 0, sprite_layout, 0x100, 16 )
 GFXDECODE_END
 
-// MOD 8: one EPROM for each bitplane; A0-A2 row, A3-A10 tile bits 0-7, A11 lower half and A12 left half of 16x16 tiles
-static const gfx_layout automatm_char_layout =
-{
-	8, 8,
-	0x1000,
-	4,
-	{ 0x30000 * 8, 0x20000 * 8, 0x10000 * 8, 0 },
-	{ STEP8(0, 1) },
-	{ STEP8(0, 8) },
-	8 * 8
-};
-
-static const gfx_layout automatm_pf1_layout =
-{
-	16, 16,
-	0x1d00,
-	4,
-	{ 0x30000 * 8, 0x20000 * 8, 0x10000 * 8, 0 },
-	{ STEP8(0x1000 * 8, 1), STEP8(0, 1) },
-	{ STEP8(0, 8), STEP8(0x800 * 8, 8) },
-	8 * 8
-};
-
-static const gfx_layout automatm_pf2_layout =
-{
-	16, 16,
-	0x0d00,
-	4,
-	{ 0x30000 * 8, 0x20000 * 8, 0x10000 * 8, 0 },
-	{ STEP8(0x1000 * 8, 1), STEP8(0, 1) },
-	{ STEP8(0, 8), STEP8(0x800 * 8, 8) },
-	8 * 8
-};
-
 static GFXDECODE_START( gfx_automatm )
-	GFXDECODE_ENTRY( "mod8",    0x00000, automatm_char_layout, 0x000, 16 ) // EPROMs 301-304, A15 low
-	GFXDECODE_ENTRY( "mod8",    0x40000, automatm_pf1_layout,  0x100, 16 ) // EPROMs 305-308
-	GFXDECODE_ENTRY( "mod8",    0x08000, automatm_pf2_layout,  0x300, 16 ) // EPROMs 301-304, A15 high
-	GFXDECODE_ENTRY( "sprites", 0,       sprite_layout,        0x200, 16 )
+	GFXDECODE_ENTRY( "sprites", 0, sprite_layout, 0x200, 16 )
 GFXDECODE_END
 
 
@@ -744,27 +684,21 @@ void automat_ms_state::automatm(machine_config &config)
 
 	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_automatm);
 
-	// one word for each tile; the program writes the X scroll inverted minus 48 and 50, and registers 6 and 7
-	// with no scroll
+	// the program writes the X scroll inverted minus 48 and 50, and registers 6 and 7 with no scroll
 	GAELCO_MS_MOD7(config, m_mod7);
-	m_mod7->set_gfxdecode(m_gfxdecode);
-	m_mod7->set_layer(TX, TX, 8, 32, 32);
-	m_mod7->set_layer_ram(TX, 0, 0, 0, 0, 1);
-	m_mod7->set_layer_scroll(TX, 6, 7, 0x31, -1);
-	m_mod7->set_layer_transparent_pen(TX, 15);
-	m_mod7->set_tile_callback(TX, FUNC(automat_ms_state::tx_tile_cb));
-	m_mod7->set_layer(PF1, PF1, 16, 32, 32);
-	m_mod7->set_layer_mapper(PF1, FUNC(automat_ms_state::pages_2x2_scan));
-	m_mod7->set_layer_ram(PF1, 2, 0, 2, 0, 1);
-	m_mod7->set_layer_scroll(PF1, 2, 3, 49, -1);
-	m_mod7->set_layer_transparent_pen(PF1, 15);
-	m_mod7->set_tile_callback(PF1, FUNC(automat_ms_state::pf1_tile_cb));
-	m_mod7->set_layer(PF2, PF2, 16, 32, 32);
-	m_mod7->set_layer_mapper(PF2, FUNC(automat_ms_state::pages_2x2_scan));
-	m_mod7->set_layer_ram(PF2, 1, 0x800, 1, 0x800, 1);
-	m_mod7->set_layer_scroll(PF2, 0, 1, 47, -1);
+	m_mod7->set_mod8(m_mod8);
+	m_mod7->set_timing(m_mod21);
+	m_mod7->set_scroll_correction(PF2, -1);
+	m_mod7->set_layer_color_base(PF2, 0x300);
 	m_mod7->set_layer_transparent_pen(PF2, 15);
-	m_mod7->set_tile_callback(PF2, FUNC(automat_ms_state::pf2_tile_cb));
+	m_mod7->set_scroll_correction(PF1, 3);
+	m_mod7->set_layer_color_base(PF1, 0x100);
+	m_mod7->set_layer_transparent_pen(PF1, 15);
+	m_mod7->set_scroll_correction(TX, -1);
+	m_mod7->set_layer_transparent_pen(TX, 15);
+
+	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
+	m_mod8->set_reversed();
 
 	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(automat_ms_state::sprite_cb));
@@ -872,15 +806,23 @@ ROM_START( automatm )
 	ROM_REGION( 0x20, "mod1:prom", 0 )
 	ROM_LOAD( "mod_1-5_automat_110_82s123.ic20", 0x00, 0x20, CRC(e26e680a) SHA1(9bbe30e98e952a6113c64e1171330153ddf22ce7) )
 
-	ROM_REGION( 0x80000, "mod8", 0 ) // on MOD 8 board
-	ROM_LOAD( "mod_8_automat_2au_301.ic15", 0x00000, 0x10000, CRC(fd3b363b) SHA1(af63d57e362f159c5b54a764e2069ca24849164b) )
-	ROM_LOAD( "mod_8_automat_2au_302.ic22", 0x10000, 0x10000, CRC(05755c02) SHA1(e1fa7d464eb7bbf2f22ca132e7df8e92911a0685) )
-	ROM_LOAD( "mod_8_automat_2au_303.ic30", 0x20000, 0x10000, CRC(9440bb38) SHA1(aee9372bfc3b2b036a208d91a706312b77042001) )
-	ROM_LOAD( "mod_8_automat_2au_304.ic37", 0x30000, 0x10000, CRC(a1c9d781) SHA1(8e062af8a9c2eef74c8e578624f3c961750ac260) )
-	ROM_LOAD( "mod_8_automat_2au_305.ic14", 0x40000, 0x10000, CRC(53cb118e) SHA1(cf2329cb8f41c6ddc81dea8fa8def0e47e25b723) )
-	ROM_LOAD( "mod_8_automat_2au_306.ic21", 0x50000, 0x10000, CRC(21b682f7) SHA1(1e9bdae1317f215ffdffdd2c1a3c0e08c14ab00c) )
-	ROM_LOAD( "mod_8_automat_2au_307.ic29", 0x60000, 0x10000, CRC(be822d87) SHA1(d5f9bb55a16f0ab2d6d11fea5d22b7ced59f9128) )
-	ROM_LOAD( "mod_8_automat_2au_308.ic36", 0x70000, 0x10000, CRC(9459159a) SHA1(20fc3f33f2e23d88b2bd21f248ed7814f03b387f) )
+	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on MOD 7/8 board
+	ROM_LOAD( "mod_7-8_7133_gal20v8.ic7",  0x000, 0x157, CRC(75c0363e) SHA1(0d3daf816a4fb549ef9e4a2d3cf2530acab3e6de) )
+	ROM_LOAD( "mod_7-8_7433_gal16v8.ic9",  0x200, 0x117, CRC(73e881cf) SHA1(43099330b37fac559f1984f11199d45f28aa4c01) )
+	ROM_LOAD( "mod_7-8_7633_gal20v9.ic44", 0x400, 0x157, CRC(9ffe8cbe) SHA1(3a0ad6a9ea30bc534202b2289da164c970749b1f) )
+	ROM_LOAD( "mod_7-8_7233_gal20v8.ic54", 0x600, 0x157, CRC(ca393ed5) SHA1(8ba8b85b1bf415f2f7ad3c75de271c8013254c7f) )
+	ROM_LOAD( "mod_7-8_7333_gal16v8.ic55", 0x800, 0x117, CRC(0c61be97) SHA1(8c6c5f29e8b91f90ff67caeed30e9e55860b335f) )
+	ROM_LOAD( "mod_7-8_7533_gal16v8.ic59", 0xa00, 0x117, CRC(f4cdd3f7) SHA1(9095f4618099a9d7fc65a181b569f5d25a342b3b) )
+
+	ROM_REGION( 0x1c0000, "mod8", ROMREGION_ERASEFF ) // on MOD 8 board
+	ROM_LOAD32_BYTE( "mod_8_automat_2au_304.ic37", 0x00000, 0x10000, CRC(a1c9d781) SHA1(8e062af8a9c2eef74c8e578624f3c961750ac260) )
+	ROM_LOAD32_BYTE( "mod_8_automat_2au_303.ic30", 0x00001, 0x10000, CRC(9440bb38) SHA1(aee9372bfc3b2b036a208d91a706312b77042001) )
+	ROM_LOAD32_BYTE( "mod_8_automat_2au_302.ic22", 0x00002, 0x10000, CRC(05755c02) SHA1(e1fa7d464eb7bbf2f22ca132e7df8e92911a0685) )
+	ROM_LOAD32_BYTE( "mod_8_automat_2au_301.ic15", 0x00003, 0x10000, CRC(fd3b363b) SHA1(af63d57e362f159c5b54a764e2069ca24849164b) )
+	ROM_LOAD32_BYTE( "mod_8_automat_2au_308.ic36", 0x40000, 0x10000, CRC(9459159a) SHA1(20fc3f33f2e23d88b2bd21f248ed7814f03b387f) )
+	ROM_LOAD32_BYTE( "mod_8_automat_2au_307.ic29", 0x40001, 0x10000, CRC(be822d87) SHA1(d5f9bb55a16f0ab2d6d11fea5d22b7ced59f9128) )
+	ROM_LOAD32_BYTE( "mod_8_automat_2au_306.ic21", 0x40002, 0x10000, CRC(21b682f7) SHA1(1e9bdae1317f215ffdffdd2c1a3c0e08c14ab00c) )
+	ROM_LOAD32_BYTE( "mod_8_automat_2au_305.ic14", 0x40003, 0x10000, CRC(53cb118e) SHA1(cf2329cb8f41c6ddc81dea8fa8def0e47e25b723) )
 
 	ROM_REGION( 0x80000, "sprites", ROMREGION_INVERT ) // on MOD 51/3 board
 	ROM_LOAD32_BYTE( "mod_51-3_automat_2au_501.ic43", 0x00003, 0x20000, CRC(8e7ec3fc) SHA1(0c40cf90bb105dca2629a61ff13227b82d3b10de) )
@@ -922,14 +864,8 @@ ROM_START( automatm )
 	ROM_FILL( 0x179, 0x01, 0x04 )
 	ROM_FILL( 0x182, 0x01, 0x06 )
 
-	ROM_REGION( 0x1000, "plds", ROMREGION_ERASEFF )
+	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_6-1_automat_604_gal16v8.ic13", 0x000, 0x117, NO_DUMP )
-	ROM_LOAD( "mod_7-8_7133_gal20v8.ic7",         0x400, 0x157, CRC(75c0363e) SHA1(0d3daf816a4fb549ef9e4a2d3cf2530acab3e6de) )
-	ROM_LOAD( "mod_7-8_7233_gal20v8.ic54",        0x600, 0x157, CRC(ca393ed5) SHA1(8ba8b85b1bf415f2f7ad3c75de271c8013254c7f) )
-	ROM_LOAD( "mod_7-8_7333_gal16v8.ic55",        0x800, 0x117, CRC(0c61be97) SHA1(8c6c5f29e8b91f90ff67caeed30e9e55860b335f) )
-	ROM_LOAD( "mod_7-8_7433_gal16v8.ic9",         0xa00, 0x117, CRC(73e881cf) SHA1(43099330b37fac559f1984f11199d45f28aa4c01) )
-	ROM_LOAD( "mod_7-8_7533_gal16v8.ic59",        0xc00, 0x117, CRC(f4cdd3f7) SHA1(9095f4618099a9d7fc65a181b569f5d25a342b3b) )
-	ROM_LOAD( "mod_7-8_7633_gal20v9.ic44",        0xe00, 0x157, CRC(9ffe8cbe) SHA1(3a0ad6a9ea30bc534202b2289da164c970749b1f) )
 ROM_END
 
 ROM_START( drgninjam )

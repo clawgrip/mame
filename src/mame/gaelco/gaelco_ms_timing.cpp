@@ -24,8 +24,6 @@
       and sprite boards count lines from its end, as they do from the end
       of the vertical sync pulse in the MOD 21/1 cages (the sprites fit the
       games within 2 lines with it, not with pin 19)
-    World Rally's pin 22 has a product term with all its fuses blown, which
-    jedutil leaves out.
 
     TODO:
     - pin 21, H6 inverted here: it makes Big Karnak's lines 448 pixels long,
@@ -142,8 +140,7 @@ void device_gaelco_ms_timing_interface::set_timing_from_gal(screen_device &scree
 	}
 
 	// a whole line with the most visible pixels, the signals active low: a registered clear of the vertical counter
-	// leaves line 0 a pixel short, and World Rally's GAL, which also clears the horizontal counter a pixel late,
-	// leaves a pixel of the blanking unblanked
+	// leaves line 0 a pixel short
 	u16 line = 0, width = 0, htotal = 0;
 	for (u16 y = 0; y < 512; y++)
 	{

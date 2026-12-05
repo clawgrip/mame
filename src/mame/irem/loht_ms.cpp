@@ -27,6 +27,7 @@
 #include "../gaelco/gaelco_ms_mod21.h"
 #include "../gaelco/gaelco_ms_mod51.h"
 #include "../gaelco/gaelco_ms_mod7.h"
+#include "../gaelco/gaelco_ms_mod8.h"
 
 #include "cpu/nec/nec.h"
 
@@ -44,6 +45,7 @@ public:
 		m_maincpu(*this, "maincpu"),
 		m_mod1(*this, "mod1"),
 		m_mod7(*this, "mod7"),
+		m_mod8(*this, "mod8"),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
 		m_gfxdecode(*this, "gfxdecode"),
@@ -53,11 +55,12 @@ public:
 	void lohtm(machine_config &config) ATTR_COLD;
 
 private:
-	enum : u8 { LAYER_FRONT, LAYER_BACK, LAYER_STATUS };
+	enum : u8 { LAYER_BACK, LAYER_FRONT, LAYER_STATUS };
 
 	required_device<cpu_device> m_maincpu;
 	required_device<gaelco_ms_mod1_adpcm_device> m_mod1;
 	required_device<gaelco_ms_mod7_device> m_mod7;
+	required_device<gaelco_ms_mod8_device> m_mod8;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gfxdecode_device> m_gfxdecode;
@@ -65,7 +68,6 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	void tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void program_map(address_map &map) ATTR_COLD;
@@ -80,14 +82,6 @@ void loht_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &
 	flipx = BIT(attr, 7);
 	flipy = BIT(attr, 6);
 	x8 = BIT(color, 7);
-}
-
-void loht_ms_state::tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	// flip X and Y in code bits 14 and 15
-	code = code_word & 0x3fff;
-	color = attr_word & 0x0f;
-	flags = TILE_FLIPYX(BIT(code_word, 14, 2));
 }
 
 u32 loht_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
@@ -187,17 +181,6 @@ static INPUT_PORTS_START( lohtm )
 INPUT_PORTS_END
 
 
-static const gfx_layout tilelayout =
-{
-	8, 8,
-	RGN_FRAC(1, 4),
-	4,
-	{ RGN_FRAC(3, 4), RGN_FRAC(2, 4), RGN_FRAC(1, 4), RGN_FRAC(0, 4) },
-	{ STEP8(0, 1) },
-	{ STEP8(0, 8) },
-	8 * 8
-};
-
 static const gfx_layout spritelayout =
 {
 	16, 16,
@@ -211,8 +194,6 @@ static const gfx_layout spritelayout =
 
 static GFXDECODE_START( gfx_loht_ms )
 	GFXDECODE_ENTRY( "sprites", 0, spritelayout, 0x100, 16 )
-	GFXDECODE_ENTRY( "tiles0",  0, tilelayout,   0x000, 16 )
-	GFXDECODE_ENTRY( "tiles1",  0, tilelayout,   0x000, 16 )
 GFXDECODE_END
 
 
@@ -241,21 +222,16 @@ void loht_ms_state::lohtm(machine_config &config)
 	m_mod51->set_sprite_callback(FUNC(loht_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD7(config, m_mod7);
-	m_mod7->set_gfxdecode(m_gfxdecode);
-	m_mod7->set_layer(LAYER_FRONT, 1, 8, 64, 64);
-	m_mod7->set_layer_ram(LAYER_FRONT, 0, 0, 0, 1, 2);
-	m_mod7->set_layer_scroll(LAYER_FRONT, 2, 3, 79, -1);
+	m_mod7->set_mod8(m_mod8);
+	m_mod7->set_timing(m_mod21);
+	m_mod7->set_ram_line(12);
+	m_mod7->set_scroll_correction(LAYER_BACK, 1);
+	m_mod7->set_scroll_correction(LAYER_FRONT, 3);
 	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
-	m_mod7->set_tile_callback(LAYER_FRONT, FUNC(loht_ms_state::tile_cb));
-	m_mod7->set_layer(LAYER_BACK, 2, 8, 64, 64);
-	m_mod7->set_layer_ram(LAYER_BACK, 1, 0, 1, 1, 2);
-	m_mod7->set_layer_scroll(LAYER_BACK, 0, 1, 79, -1);
-	m_mod7->set_tile_callback(LAYER_BACK, FUNC(loht_ms_state::tile_cb));
-	m_mod7->set_layer(LAYER_STATUS, 1, 8, 64, 64);
-	m_mod7->set_layer_ram(LAYER_STATUS, 0, 0, 0, 1, 2);
-	m_mod7->set_layer_scroll(LAYER_STATUS, 6, 7, 83, -1);
+	m_mod7->set_scroll_correction(LAYER_STATUS, 3);
 	m_mod7->set_layer_transparent_pen(LAYER_STATUS, 15);
-	m_mod7->set_tile_callback(LAYER_STATUS, FUNC(loht_ms_state::tile_cb));
+
+	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
 
 	// sound hardware
 	SPEAKER(config, "mono").front_center();
@@ -520,18 +496,96 @@ ROM_START( lohtm ) // really similar to lohtb, even if it runs on 'Modular Hardw
 	ROM_LOAD( "5_lg_506.ic21",  0x50000, 0x10000, CRC(464d8579) SHA1(b5981f4865ee5439f0e330091927e6d97d29933f) )
 	ROM_LOAD( "5_lg_508.ic27",  0x70000, 0x10000, CRC(a73568c7) SHA1(8fe1867256708cc1ed76d1bed5566b1852b47c40) )
 
-	ROM_REGION( 0x040000, "tiles0", 0 ) // tiles #1
-	ROM_LOAD( "8_lg_801.ic15",  0x00000, 0x10000, CRC(359f17d4) SHA1(2875ba48395e7faa1a58404475be936dcca45ed1) )
-	ROM_LOAD( "8_lg_803.ic22",  0x10000, 0x10000, CRC(73391e8a) SHA1(53ca89b8a10895f817ecdb9fa5eef462edb94ae6) )
-	ROM_LOAD( "8_lg_805.ic30",  0x20000, 0x10000, CRC(7096d390) SHA1(f4a16bf8aef7a1a65619ab022cbdb67d2f191888) )
-	ROM_LOAD( "8_lg_807.ic37",  0x30000, 0x10000, CRC(1c113901) SHA1(3d4ce2ac6cdad0e1b0a21ffb062f9c92700adcf4) )
+	// the PLDs of the board are read protected
+	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on MOD 7/4 board
+	ROM_LOAD( "7_7136_gal20v8-25lp.ic7",  0x000, 0x157, NO_DUMP )
+	ROM_LOAD( "7_7436_gal16v8.ic9",       0x200, 0x117, NO_DUMP )
+	ROM_LOAD( "7_7636_gal20v8-25lp.ic44", 0x400, 0x157, NO_DUMP )
+	ROM_LOAD( "7_7236_gal20v8-25lp.ic54", 0x600, 0x157, NO_DUMP )
+	ROM_LOAD( "7_7336_gal16v8.ic55",      0x800, 0x117, NO_DUMP )
+	ROM_LOAD( "7_7536_gal16v8.ic59",      0xa00, 0x117, NO_DUMP )
+	// not dumped, contents that fit the program and the graphics
+	// IC7: back layer in EPROM row 1, the other ones in row 0
+	ROM_FILL( 0x000, 0x02, 0x00 )
+	ROM_FILL( 0x002, 0x01, 0x0a )
+	ROM_FILL( 0x003, 0x01, 0x92 )
+	ROM_FILL( 0x009, 0x01, 0xdf )
+	ROM_FILL( 0x031, 0x01, 0xfd )
+	ROM_FILL( 0x0ad, 0x01, 0xbf )
+	ROM_FILL( 0x123, 0x01, 0xfd )
+	ROM_FILL( 0x144, 0x0a, 0x00 )
+	ROM_FILL( 0x14e, 0x02, 0x02 )
+	ROM_FILL( 0x152, 0x05, 0x02 )
+	// IC44: 64 x 64 tiles a layer, the back one in the second RAM area and the other ones in the first
+	ROM_FILL( 0x400, 0x02, 0x00 )
+	ROM_FILL( 0x402, 0x01, 0x0a )
+	ROM_FILL( 0x403, 0x01, 0x92 )
+	ROM_FILL( 0x40e, 0x01, 0xfd )
+	ROM_FILL( 0x436, 0x01, 0xdf )
+	ROMX_FILL( 0x455, 0x006, 0xfd, ROM_SKIP(4) )
+	ROMX_FILL( 0x458, 0x0e2, 0xdf, ROM_SKIP(14) )
+	ROMX_FILL( 0x45d, 0x079, 0xfd, ROM_SKIP(14) )
+	ROM_FILL( 0x45e, 0x01, 0x7f )
+	ROMX_FILL( 0x462, 0x079, 0xee, ROM_SKIP(14) )
+	ROM_FILL( 0x47d, 0x01, 0xf7 )
+	ROMX_FILL( 0x482, 0x006, 0xdf, ROM_SKIP(4) )
+	ROMX_FILL( 0x4a6, 0x00b, 0xfd, ROM_SKIP(9) )
+	ROM_FILL( 0x4aa, 0x01, 0x7f )
+	ROMX_FILL( 0x4ce, 0x006, 0xdf, ROM_SKIP(4) )
+	ROMX_FILL( 0x4d8, 0x061, 0xf7, ROM_SKIP(15) )
+	ROM_FILL( 0x4fb, 0x01, 0x7f )
+	ROM_FILL( 0x511, 0x01, 0x6e )
+	ROM_FILL( 0x525, 0x01, 0xae )
+	ROM_FILL( 0x544, 0x0a, 0x00 )
+	ROM_FILL( 0x54e, 0x02, 0x04 )
+	ROM_FILL( 0x550, 0x04, 0x07 )
+	ROM_FILL( 0x554, 0x03, 0x22 )
+	// IC54: colour in attribute bits 0-3
+	ROM_FILL( 0x600, 0x02, 0x00 )
+	ROM_FILL( 0x602, 0x01, 0x0a )
+	ROM_FILL( 0x603, 0x01, 0x92 )
+	ROM_FILL( 0x6aa, 0x01, 0xdf )
+	ROMX_FILL( 0x6ad, 0x079, 0xfd, ROM_SKIP(9) )
+	ROM_FILL( 0x6b0, 0x01, 0x7f )
+	ROMX_FILL( 0x6b2, 0x051, 0xfe, ROM_SKIP(9) )
+	ROM_FILL( 0x6d2, 0x01, 0xfd )
+	ROM_FILL( 0x6d9, 0x01, 0xf7 )
+	ROM_FILL( 0x6f9, 0x01, 0xdf )
+	ROM_FILL( 0x701, 0x01, 0x7f )
+	ROM_FILL( 0x721, 0x01, 0xfd )
+	ROM_FILL( 0x72a, 0x01, 0xf6 )
+	ROM_FILL( 0x744, 0x0d, 0x00 )
+	ROM_FILL( 0x752, 0x05, 0x06 )
+	// IC55: flips in code bits 14 and 15
+	ROM_FILL( 0x800, 0x02, 0x00 )
+	ROM_FILL( 0x802, 0x01, 0x08 )
+	ROM_FILL( 0x803, 0x01, 0x92 )
+	ROMX_FILL( 0x849, 0x043, 0xfd, ROM_SKIP(5) )
+	ROMX_FILL( 0x869, 0x043, 0xdf, ROM_SKIP(5) )
+	ROM_FILL( 0x904, 0x0a, 0x00 )
+	ROM_FILL( 0x910, 0x07, 0x02 )
+	// IC59: RAM areas and word lines of the CPU board
+	ROM_FILL( 0xa00, 0x02, 0x00 )
+	ROM_FILL( 0xa02, 0x01, 0x08 )
+	ROM_FILL( 0xa03, 0x01, 0x92 )
+	ROMX_FILL( 0xa07, 0x0a1, 0xef, ROM_SKIP(15) )
+	ROM_FILL( 0xa08, 0x01, 0xf7 )
+	ROMX_FILL( 0xa28, 0x083, 0xfd, ROM_SKIP(12) )
+	ROMX_FILL( 0xa48, 0x083, 0xdf, ROM_SKIP(12) )
+	ROM_FILL( 0xacb, 0x01, 0xef )
+	ROM_FILL( 0xacf, 0x01, 0x9f )
+	ROM_FILL( 0xad1, 0x34, 0x00 )
+	ROM_FILL( 0xb0e, 0x06, 0x03 )
 
-	ROM_REGION( 0x040000, "tiles1", 0 ) // tiles #2
-	ROM_LOAD( "8_lg_802.ic14",  0x00000, 0x10000, CRC(4d5e9b53) SHA1(3e3977bab7a66ed0171afcd555d181960e338749) )
-	ROM_LOAD( "8_lg_804.ic21",  0x10000, 0x10000, CRC(4f75a26a) SHA1(79c09a1ad3a6f9cfbd07cb527bbd89d2478ce582) )
-	ROM_LOAD( "8_lg_806.ic29",  0x20000, 0x10000, CRC(34854262) SHA1(37436c12579fb41d22a1596b495f065959c14a26) )
-	ROM_LOAD( "8_lg_808.ic36",  0x30000, 0x10000, CRC(f923183c) SHA1(a6b578191864aefa81e0cad3ba12a2ca491c91cf) )
-
+	ROM_REGION( 0x1c0000, "mod8", ROMREGION_ERASEFF ) // on MOD 8 board
+	ROM_LOAD32_BYTE( "8_lg_807.ic37", 0x00000, 0x10000, CRC(1c113901) SHA1(3d4ce2ac6cdad0e1b0a21ffb062f9c92700adcf4) )
+	ROM_LOAD32_BYTE( "8_lg_805.ic30", 0x00001, 0x10000, CRC(7096d390) SHA1(f4a16bf8aef7a1a65619ab022cbdb67d2f191888) )
+	ROM_LOAD32_BYTE( "8_lg_803.ic22", 0x00002, 0x10000, CRC(73391e8a) SHA1(53ca89b8a10895f817ecdb9fa5eef462edb94ae6) )
+	ROM_LOAD32_BYTE( "8_lg_801.ic15", 0x00003, 0x10000, CRC(359f17d4) SHA1(2875ba48395e7faa1a58404475be936dcca45ed1) )
+	ROM_LOAD32_BYTE( "8_lg_808.ic36", 0x40000, 0x10000, CRC(f923183c) SHA1(a6b578191864aefa81e0cad3ba12a2ca491c91cf) )
+	ROM_LOAD32_BYTE( "8_lg_806.ic29", 0x40001, 0x10000, CRC(34854262) SHA1(37436c12579fb41d22a1596b495f065959c14a26) )
+	ROM_LOAD32_BYTE( "8_lg_804.ic21", 0x40002, 0x10000, CRC(4f75a26a) SHA1(79c09a1ad3a6f9cfbd07cb527bbd89d2478ce582) )
+	ROM_LOAD32_BYTE( "8_lg_802.ic14", 0x40003, 0x10000, CRC(4d5e9b53) SHA1(3e3977bab7a66ed0171afcd555d181960e338749) )
 
 	ROM_REGION( 0x200, "mod21", 0 ) // on MOD 21/1 board
 	ROM_LOAD( "21_204_82s129an.ic4",      0x000, 0x100, CRC(74470450) SHA1(40b0e0991090733f8190ad7efcb500bd109c2a7e) )
@@ -545,12 +599,6 @@ ROM_START( lohtm ) // really similar to lohtb, even if it runs on 'Modular Hardw
 	ROM_LOAD( "6_686_gal16v8.ic13",        0x0, 0x1, NO_DUMP )
 	ROM_LOAD( "6_8638_gal16v8.ic7",        0x0, 0x1, NO_DUMP )
 	ROM_LOAD( "6_subcpu_8600_gal16v8.ic3", 0x0, 0x1, NO_DUMP )
-	ROM_LOAD( "7_7136_gal20v8-25lp.ic7",   0x0, 0x1, NO_DUMP )
-	ROM_LOAD( "7_7236_gal20v8-25lp.ic54",  0x0, 0x1, NO_DUMP )
-	ROM_LOAD( "7_7336_gal16v8.ic55",       0x0, 0x1, NO_DUMP )
-	ROM_LOAD( "7_7436_gal16v8.ic9",        0x0, 0x1, NO_DUMP )
-	ROM_LOAD( "7_7536_gal16v8.ic59",       0x0, 0x1, NO_DUMP )
-	ROM_LOAD( "7_7636_gal20v8-25lp.ic44",  0x0, 0x1, NO_DUMP )
 ROM_END
 
 } // anonymous namespace

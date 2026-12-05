@@ -284,6 +284,7 @@ Sound Board 9/2
 #include "emu.h"
 #include "gaelco_ms_mod51.h"
 #include "gaelco_ms_mod7.h"
+#include "gaelco_ms_mod8.h"
 #include "gaelco_ms_mod9.h"
 #include "cpu/m68000/m68000.h"
 #include "screen.h"
@@ -302,20 +303,23 @@ public:
 		m_gfxdecode(*this, "gfxdecode"),
 		m_mod51(*this, "mod51"),
 		m_mod7(*this, "mod7"),
+		m_mod8(*this, "mod8"),
 		m_mod9(*this, "mod9"),
 		m_spriteram(*this, "spriteram")
 	{ }
 
-	void bigkarnkm(machine_config &config);
-	void init_bigkarnkm();
+	void bigkarnkm(machine_config &config) ATTR_COLD;
 
 private:
+	enum : u8 { LAYER_MIDDLE, LAYER_FRONT, LAYER_BACK };
+
 	required_device<cpu_device> m_maincpu;
 	required_device<screen_device> m_screen;
 
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod7_device> m_mod7;
+	required_device<gaelco_ms_mod8_device> m_mod8;
 	required_device<gaelco_ms_mod9_device> m_mod9;
 	required_shared_ptr<uint16_t> m_spriteram;
 
@@ -324,26 +328,7 @@ private:
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void bigkarnkm_map(address_map &map) ATTR_COLD;
-
-	void front_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
-	void tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
-
-	void descramble_16x16tiles(uint8_t* src, int len);
 };
-
-void bigkarnk_ms_state::front_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	// we rearranged the tile order for the 16x16 decode, so have to swap back here
-	code = ((code & 0x300) >> 8) | ((code & 0xff) << 2) | (code & 0xfc00);
-	flags = 0;
-}
-
-void bigkarnk_ms_state::tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	code &= 0x1fff;
-	flags = 0;
-}
-
 
 void bigkarnk_ms_state::bigkarnkm_map(address_map &map)
 {
@@ -382,12 +367,12 @@ uint32_t bigkarnk_ms_state::screen_update(screen_device &screen, bitmap_ind16 &b
 {
 	bitmap.fill(0, cliprect);
 
-	m_mod7->draw(2, screen, bitmap, cliprect);
-	m_mod7->draw(1, screen, bitmap, cliprect);
+	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect);
+	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES);
 
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(2));
+	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
 
-	m_mod7->draw(0, screen, bitmap, cliprect);
+	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
 
 	return 0;
 }
@@ -457,21 +442,7 @@ static const gfx_layout tiles16x16x4_layout =
 	16 * 16 * 4
 };
 
-static const gfx_layout tiles8x8x4_layout =
-{
-	8,8,
-	RGN_FRAC(1,1),
-	4,
-	{ 0,8,16,24 },
-	{ 0,1,2,3,4,5,6,7 },
-	{ STEP8(0,32) },
-	16 * 16
-};
-
-
 static GFXDECODE_START( gfx_bigkarnk_ms )
-	GFXDECODE_ENTRY( "bgtile", 0, tiles16x16x4_layout, 0, 32 )
-	GFXDECODE_ENTRY( "bgtile", 0, tiles8x8x4_layout, 0, 32 )
 	GFXDECODE_ENTRY( "sprites", 0, tiles16x16x4_layout, 0x200, 32 )
 GFXDECODE_END
 
@@ -501,23 +472,13 @@ void bigkarnk_ms_state::bigkarnkm(machine_config &config)
 	m_mod9->in_callback<3>().set_ioport("DSW2");
 	m_mod9->add_route(ALL_OUTPUTS, "mono", 1.0);
 
-	// one RAM area for each layer
 	GAELCO_MS_MOD7(config, m_mod7);
-	m_mod7->set_gfxdecode(m_gfxdecode);
-	m_mod7->set_layer(0, 1, 8, 64, 32);
-	m_mod7->set_layer_ram(0, 0, 0, 0, 1, 2);
-	m_mod7->set_layer_scroll(0, 2, 3, 112, 0);
-	m_mod7->set_layer_transparent_pen(0, 15);
-	m_mod7->set_tile_callback(0, FUNC(bigkarnk_ms_state::front_tile_cb));
-	m_mod7->set_layer(1, 0, 16, 32, 32);
-	m_mod7->set_layer_ram(1, 1, 0, 1, 1, 2);
-	m_mod7->set_layer_scroll(1, 0, 1, 114, 0);
-	m_mod7->set_layer_transparent_pen(1, 0);
-	m_mod7->set_tile_callback(1, FUNC(bigkarnk_ms_state::tile_cb));
-	m_mod7->set_layer(2, 0, 16, 32, 32);
-	m_mod7->set_layer_ram(2, 2, 0, 2, 1, 2);
-	m_mod7->set_layer_scroll(2, 6, 7, 116, 0);
-	m_mod7->set_tile_callback(2, FUNC(bigkarnk_ms_state::tile_cb));
+	m_mod7->set_mod8(m_mod8);
+	m_mod7->set_timing(m_mod9);
+	m_mod7->set_layer_transparent_pen(LAYER_MIDDLE, 0);
+	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
+
+	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod9);
@@ -525,28 +486,6 @@ void bigkarnk_ms_state::bigkarnkm(machine_config &config)
 	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(bigkarnk_ms_state::sprite_cb));
 }
-
-
-// reorganize graphics into something we can decode with a single pass
-void bigkarnk_ms_state::descramble_16x16tiles(uint8_t* src, int len)
-{
-	std::vector<uint8_t> buffer(len);
-	{
-		for (int i = 0; i < len; i++)
-		{
-			int j = bitswap<20>(i, 19,18,17,16,15,12,11,10,9,8,7,6,5,14,13,4,3,2,1,0);
-			buffer[j] = src[i];
-		}
-
-		std::copy(buffer.begin(), buffer.end(), &src[0]);
-	}
-}
-
-void bigkarnk_ms_state::init_bigkarnkm()
-{
-	descramble_16x16tiles(memregion("bgtile")->base(), memregion("bgtile")->bytes());
-}
-
 
 
 ROM_START( bigkarnkm )
@@ -576,29 +515,31 @@ ROM_START( bigkarnkm )
 	ROM_LOAD32_BYTE( "5_ka.ic21",     0x000001, 0x020000, CRC(5ccc0f99) SHA1(ae2b2d4b2aa77a099ad2711032e6a05ab52789b9) )
 	ROM_LOAD32_BYTE( "5_ka.ic27",     0x000000, 0x020000, CRC(55509d96) SHA1(ddd064695ca7e8c2377f13484e385bf7ea7df610) )
 
-	ROM_REGION( 0x100000, "bgtile", 0 )
-	ROM_LOAD32_BYTE( "8_ka_815.ic15", 0x000003, 0x020000, CRC(59d79b33) SHA1(70b9c60a72e517ac70f807c918f0ad4dd6c98f98) )
-	ROM_LOAD32_BYTE( "8_ka_822.ic22", 0x000002, 0x020000, CRC(12fc89c0) SHA1(883144d0c453cd8f829b2209d9a8028b7f87d0d5) )
-	ROM_LOAD32_BYTE( "8_ka_830.ic30", 0x000001, 0x020000, CRC(9904ae87) SHA1(5df3b35185c53a64c0647d297a19b9c013a3b3c2) )
+	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on MOD 7/4 board
+	ROM_LOAD( "7_7148_gal20v8-25lp.ic7",    0x000, 0x157, CRC(74d831ce) SHA1(ad27b516f188a20241791d4c40db8d2f7688469c) )
+	ROM_LOAD( "7_7448_gal16v8-25hb1.ic9",   0x200, 0x117, CRC(e3733d5e) SHA1(a19613fc4ccefb0fe8ce0d403b55e48295bfef9c) )
+	ROM_LOAD( "7_7648_gal20v8-25lp.ic44",   0x400, 0x157, CRC(e4f67764) SHA1(93e28584a0acac4c9cb5e6844e6caa316407c91b) )
+	ROM_LOAD( "7_7248_gal20v8-25lp.ic54",   0x600, 0x157, CRC(77d7ba3b) SHA1(3653b5405b42f16c9250bc371a313f0a0bfacf68) )
+	ROM_LOAD( "7_7348_gal16v8-25hb1.ic55",  0x800, 0x117, CRC(64b5ff93) SHA1(99c54950c1f4dbe541205cd32a494f4c4f630767) )
+	ROM_LOAD( "7_75flv_gal16v8-25hb1.ic59", 0xa00, 0x117, CRC(b3e2f5c5) SHA1(d03fbcb28818c8a29ed42369ce4a6734f2a87b4f) )
+
+	ROM_REGION( 0x380000, "mod8", ROMREGION_ERASEFF ) // on MOD 8/2 board
 	ROM_LOAD32_BYTE( "8_ka_837.ic37", 0x000000, 0x020000, CRC(f475eaa7) SHA1(8e5c7f0231d7f84bc377b756b99d055a4791e3bf) )
-	ROM_LOAD32_BYTE( "8_ka_814.ic14", 0x080003, 0x020000, CRC(50e6cab6) SHA1(5af8b27f35a59611484ea35a2883b1e59d5c7517) )
-	ROM_LOAD32_BYTE( "8_ka_821.ic21", 0x080002, 0x020000, CRC(90c1d93e) SHA1(581a1e2f30e8b467c8d8f5c8e528c78c0c3904f2) )
-	ROM_LOAD32_BYTE( "8_ka_829.ic29", 0x080001, 0x020000, CRC(8c5df0ec) SHA1(15a5b847d6d035f27300435a03bd254dd9b3f99c) )
+	ROM_LOAD32_BYTE( "8_ka_830.ic30", 0x000001, 0x020000, CRC(9904ae87) SHA1(5df3b35185c53a64c0647d297a19b9c013a3b3c2) )
+	ROM_LOAD32_BYTE( "8_ka_822.ic22", 0x000002, 0x020000, CRC(12fc89c0) SHA1(883144d0c453cd8f829b2209d9a8028b7f87d0d5) )
+	ROM_LOAD32_BYTE( "8_ka_815.ic15", 0x000003, 0x020000, CRC(59d79b33) SHA1(70b9c60a72e517ac70f807c918f0ad4dd6c98f98) )
 	ROM_LOAD32_BYTE( "8_ka_836.ic36", 0x080000, 0x020000, CRC(43de75db) SHA1(419e7702d17c52365addb8bfda582e916762ead5) )
+	ROM_LOAD32_BYTE( "8_ka_829.ic29", 0x080001, 0x020000, CRC(8c5df0ec) SHA1(15a5b847d6d035f27300435a03bd254dd9b3f99c) )
+	ROM_LOAD32_BYTE( "8_ka_821.ic21", 0x080002, 0x020000, CRC(90c1d93e) SHA1(581a1e2f30e8b467c8d8f5c8e528c78c0c3904f2) )
+	ROM_LOAD32_BYTE( "8_ka_814.ic14", 0x080003, 0x020000, CRC(50e6cab6) SHA1(5af8b27f35a59611484ea35a2883b1e59d5c7517) )
 
 	ROM_REGION( 0x157, "mod9:timing", 0 ) // on MOD 9/2 board
 	ROM_LOAD( "snd_9248_gal20v8-25lp.ic18", 0x000, 0x157, CRC(13123ce6) SHA1(85b012d706021963899ad3bc6d29fbe50d8433ab) )
 
-	ROM_REGION( 0x157, "plds", 0 )
+	ROM_REGION( 0x117, "plds", 0 )
 	ROM_LOAD( "51_p0503_pal16r6acn.ic48",     0x000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) ) // matches one of the Euro League Modular System PALs
 	ROM_LOAD( "5_5148_gal16v8-25lnc.ic9",     0x000, 0x117, CRC(86f8b803) SHA1(8dc5117344c95a81ec6f856e5063f521dc428f19) )
 	ROM_LOAD( "5_5248_gal16v8-25lnc.ic8",     0x000, 0x117, CRC(fff0d91b) SHA1(e8e60087af4f4c1c53a63956c5ff8af917b1a293) )
-	ROM_LOAD( "7_75flv_gal16v8-25hb1.ic59",   0x000, 0x117, CRC(b3e2f5c5) SHA1(d03fbcb28818c8a29ed42369ce4a6734f2a87b4f) )
-	ROM_LOAD( "7_7148_gal20v8-25lp.ic7",      0x000, 0x157, CRC(74d831ce) SHA1(ad27b516f188a20241791d4c40db8d2f7688469c) )
-	ROM_LOAD( "7_7248_gal20v8-25lp.ic54",     0x000, 0x157, CRC(77d7ba3b) SHA1(3653b5405b42f16c9250bc371a313f0a0bfacf68) )
-	ROM_LOAD( "7_7348_gal16v8-25hb1.ic55",    0x000, 0x117, CRC(64b5ff93) SHA1(99c54950c1f4dbe541205cd32a494f4c4f630767) )
-	ROM_LOAD( "7_7448_gal16v8-25hb1.ic9",     0x000, 0x117, CRC(e3733d5e) SHA1(a19613fc4ccefb0fe8ce0d403b55e48295bfef9c) )
-	ROM_LOAD( "7_7648_gal20v8-25lp.ic44",     0x000, 0x157, CRC(e4f67764) SHA1(93e28584a0acac4c9cb5e6844e6caa316407c91b) )
 	ROM_LOAD( "cpu_606_gal16v8-25hb1.ic13",   0x000, 0x117, CRC(6fc7e412) SHA1(b9512d597bb9cec765b8caf26a51e7e4ed5d07b3) )
 	ROM_LOAD( "cpu_648_gal16v8-25ln.ic7",     0x000, 0x117, CRC(4b415042) SHA1(4804558a5f5459d5f880fd1979c7fce8d5486beb) )
 	ROM_LOAD( "snd_9148_gal16v8-25hb1.ic142", 0x000, 0x117, CRC(65e89f3d) SHA1(58f392598094547896ed7871626282136f00a120) )
@@ -607,4 +548,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 1991, bigkarnkm,  bigkarnk,  bigkarnkm,  bigkarnkm,  bigkarnk_ms_state, init_bigkarnkm, ROT0, "Gaelco", "Big Karnak (Modular System)", 0 )
+GAME( 1991, bigkarnkm,  bigkarnk,  bigkarnkm,  bigkarnkm,  bigkarnk_ms_state, empty_init, ROT0, "Gaelco", "Big Karnak (Modular System)", 0 )

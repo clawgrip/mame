@@ -258,6 +258,7 @@ IC46->PAL16V8H 74LS393N 74LS368AP 74LS377B1|U||    |   |                        
 #include "../gaelco/gaelco_ms_mod51.h"
 #include "../gaelco/gaelco_ms_mod61.h"
 #include "../gaelco/gaelco_ms_mod7.h"
+#include "../gaelco/gaelco_ms_mod8.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -278,13 +279,13 @@ public:
 		, m_mod51(*this, "mod51")
 		, m_mod6(*this, "mod6")
 		, m_mod7(*this, "mod7")
+		, m_mod8(*this, "mod8")
 		, m_screen(*this, "screen")
 		, m_gfxdecode(*this, "gfxdecode")
 		, m_spriteram(*this, "spriteram", 0x400, ENDIANNESS_BIG)
 	{ }
 
 	void tokim(machine_config &config) ATTR_COLD;
-	void init_tokim() ATTR_COLD;
 
 private:
 	required_device<cpu_device> m_maincpu;
@@ -293,15 +294,14 @@ private:
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<gaelco_ms_mod7_device> m_mod7;
+	required_device<gaelco_ms_mod8_device> m_mod8;
 	required_device<screen_device> m_screen;
 
 	required_device<gfxdecode_device> m_gfxdecode;
 	memory_share_creator<u16> m_spriteram;
 
-	enum : u8 { LAYER_TEXT, LAYER_BK1, LAYER_BK2 };
+	enum : u8 { LAYER_BK1, LAYER_BK2, LAYER_TEXT };
 
-	void tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
-	void bk_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 
@@ -309,23 +309,7 @@ private:
 
 	void tokim_map(address_map &map) ATTR_COLD;
 	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
-
-	void descramble_16x16tiles(uint8_t* src, int len);
 };
-
-void toki_ms_state::tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	code = (code_word & 0xfff) | 0x1000;
-	color = code_word >> 12;
-	flags = 0;
-}
-
-void toki_ms_state::bk_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	code = code_word & 0xfff;
-	color = code_word >> 12;
-	flags = 0;
-}
 
 void toki_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
 {
@@ -348,7 +332,7 @@ uint32_t toki_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitma
 		m_mod7->draw(LAYER_BK1, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
 		m_mod7->draw(LAYER_BK2, screen, bitmap, cliprect);
 	}
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(1));
+	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
 	m_mod7->draw(LAYER_TEXT, screen, bitmap, cliprect);
 
 	return 0;
@@ -463,24 +447,8 @@ static const gfx_layout tiles16x16x4_layout =
 };
 
 
-static const gfx_layout tiles8x8x4_layout =
-{
-	8,8,
-	RGN_FRAC(1,1),
-	4,
-	{ 0,8,16,24 },
-	{ 0,1,2,3,4,5,6,7 },
-	{ STEP8(0,32) },
-	16 * 16
-};
-
-
 static GFXDECODE_START( gfx_toki_ms )
-	GFXDECODE_ENTRY( "gfx1", 0, tiles8x8x4_layout, 0x100, 16 )
-
 	GFXDECODE_ENTRY( "sprites", 0, tiles16x16x4_layout, 0x000, 16 )
-	GFXDECODE_ENTRY( "gfx3", 0, tiles16x16x4_layout, 0x200, 16 )
-	GFXDECODE_ENTRY( "gfx4", 0, tiles16x16x4_layout, 0x300, 16 )
 GFXDECODE_END
 
 
@@ -511,25 +479,21 @@ void toki_ms_state::tokim(machine_config &config)
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
 	m_mod21->set_screen(m_screen);
 
-	// one word for each tile, the upper halves of the RAM areas; the program writes registers 6 and 7 with no
-	// scroll, bit 0 of register 4 swaps the background layers
+	// the program writes registers 6 and 7 with no scroll, bit 0 of register 4 swaps the background layers
 	GAELCO_MS_MOD7(config, m_mod7);
-	m_mod7->set_gfxdecode(m_gfxdecode);
-	m_mod7->set_layer(LAYER_TEXT, 0, 8, 32, 32);
-	m_mod7->set_layer_ram(LAYER_TEXT, 0, 0xc00, 0, 0xc00, 1);
-	m_mod7->set_layer_scroll(LAYER_TEXT, 6, 7, 0x33, -1);
-	m_mod7->set_layer_transparent_pen(LAYER_TEXT, 15);
-	m_mod7->set_tile_callback(LAYER_TEXT, FUNC(toki_ms_state::tx_tile_cb));
-	m_mod7->set_layer(LAYER_BK1, 2, 16, 32, 32);
-	m_mod7->set_layer_ram(LAYER_BK1, 1, 0xc00, 1, 0xc00, 1);
-	m_mod7->set_layer_scroll(LAYER_BK1, 0, 1, 0x33, -1);
+	m_mod7->set_mod8(m_mod8);
+	m_mod7->set_timing(m_mod21);
+	m_mod7->set_scroll_correction(LAYER_BK1, 3);
+	m_mod7->set_layer_color_base(LAYER_BK1, 0x200);
 	m_mod7->set_layer_transparent_pen(LAYER_BK1, 15);
-	m_mod7->set_tile_callback(LAYER_BK1, FUNC(toki_ms_state::bk_tile_cb));
-	m_mod7->set_layer(LAYER_BK2, 3, 16, 32, 32);
-	m_mod7->set_layer_ram(LAYER_BK2, 0, 0x800, 0, 0x800, 1);
-	m_mod7->set_layer_scroll(LAYER_BK2, 2, 3, 0x31, -1);
+	m_mod7->set_scroll_correction(LAYER_BK2, 3);
+	m_mod7->set_layer_color_base(LAYER_BK2, 0x300);
 	m_mod7->set_layer_transparent_pen(LAYER_BK2, 15);
-	m_mod7->set_tile_callback(LAYER_BK2, FUNC(toki_ms_state::bk_tile_cb));
+	m_mod7->set_scroll_correction(LAYER_TEXT, 1);
+	m_mod7->set_layer_color_base(LAYER_TEXT, 0x100);
+	m_mod7->set_layer_transparent_pen(LAYER_TEXT, 15);
+
+	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
@@ -567,12 +531,6 @@ ROM_START( tokim )
 	ROM_REGION( 0x20, "mod1:prom", 0 )
 	ROM_LOAD( "1_10110_82s123.ic20", 0x00, 0x20, CRC(e26e680a) SHA1(9bbe30e98e952a6113c64e1171330153ddf22ce7) )
 
-	ROM_REGION( 0x040000, "gfx1", 0 )
-	ROM_LOAD32_BYTE( "8_tk_825.ic9",   0x000003, 0x10000, CRC(6d04def0) SHA1(36f23b0893dfae6cf4c6f4414ff54bb13cfdad41) )
-	ROM_LOAD32_BYTE( "8_tk_826.ic16",  0x000002, 0x10000, CRC(d3a2a038) SHA1(a2a020397a427f5fd401aad09048c7d4a21cd728) )
-	ROM_LOAD32_BYTE( "8_tk_827.ic24",  0x000001, 0x10000, CRC(d254ae6c) SHA1(cdbdd7d7c6cd4de8b8a0f54e1543caba5f3d11cb) )
-	ROM_LOAD32_BYTE( "8_tk_828.ic31",  0x000000, 0x10000, CRC(a6fae34b) SHA1(d9a276d30bdcc25d9cd299c2502cf910273890f6) )
-
 	ROM_REGION( 0x100000, "sprites", ROMREGION_ERASEFF | ROMREGION_INVERT ) // sprites (same rom subboard type as galpanic_ms.cpp)
 	ROM_LOAD32_BYTE( "5_tk_501.ic3",   0x000003, 0x010000, CRC(c3cd26b6) SHA1(20d5a68eada4150642365dd61c699b7771de5372) )
 	ROM_LOAD32_BYTE( "5_tk_505.ic12",  0x000002, 0x010000, CRC(ec096351) SHA1(10417266c2280b2d9c301423d8c41ed73d9654c9) )
@@ -591,36 +549,40 @@ ROM_START( tokim )
 	ROM_LOAD32_BYTE( "5_tk_512.ic21",  0x0c0001, 0x010000, CRC(0228110f) SHA1(33a29f9f458ca9d0af3c8da8a5b67bab79cecdec) )
 	ROM_LOAD32_BYTE( "5_tk_516.ic27",  0x0c0000, 0x010000, CRC(f4e29429) SHA1(706050b51e0afbddf6ec5c8f14d3649bb05c8550) )
 
-	ROM_REGION( 0x080000, "gfx3", 0 ) // same ROMs as some of the other Toki bootlegs
-	ROM_LOAD32_BYTE( "8_tk_809.ic13",  0x000003, 0x10000, CRC(feb13d35) SHA1(1b78ce1e48d16e58ad0721b30ab87765ded7d24e) )
-	ROM_LOAD32_BYTE( "8_tk_810.ic20",  0x000002, 0x10000, CRC(617c32e6) SHA1(a80f93c83a06acf836e638e4ad2453692622015d) )
-	ROM_LOAD32_BYTE( "8_tk_811.ic28",  0x000001, 0x10000, CRC(fbc3d456) SHA1(dd10455f2e6c415fb5e39fb239904c499b38ca3e) )
-	ROM_LOAD32_BYTE( "8_tk_812.ic35",  0x000000, 0x10000, CRC(46a1b821) SHA1(74d9762aef3891463dc100d1bc2d4fdc3c1d163f) )
-	ROM_LOAD32_BYTE( "8_tk_813.ic12",  0x040003, 0x10000, CRC(5b365637) SHA1(434775b0614d904beaf40d7e00c1eaf59b704cb1) )
-	ROM_LOAD32_BYTE( "8_tk_814.ic19",  0x040002, 0x10000, CRC(2a11c0f0) SHA1(f9b1910c4932f5b95e5a9a8e8d5376c7210bcde7) )
-	ROM_LOAD32_BYTE( "8_tk_815.ic27",  0x040001, 0x10000, CRC(4c2a72e1) SHA1(52a31f88e02e1689c2fffbbd86cbccd0bdab7dcc) )
-	ROM_LOAD32_BYTE( "8_tk_816.ic34",  0x040000, 0x10000, CRC(82ce27f6) SHA1(db29396a336098664f48e3c04930b973a6ffe969) )
+	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on MOD 7/4 board
+	ROM_LOAD( "7_7140_gal20v8-20hb1.ic7",    0x000, 0x157, CRC(c61d776f) SHA1(852d62126d0548d1a5b90c2f945d07877c54ebcd) )
+	ROM_LOAD( "7_7440_palce16v8h-25pc.ic9",  0x200, 0x117, CRC(ef91df6b) SHA1(bb8cab1610658676453a25b9724f53b7301b0a3f) )
+	ROM_LOAD( "7_7640_gal20v8-20hb1.ic44",   0x400, 0x157, CRC(ce03bb39) SHA1(355cc48238f82796befb454adec84bfb50bf3184) )
+	ROM_LOAD( "7_7240_gal20v8-20hb1.ic54",   0x600, 0x157, CRC(ca393ed5) SHA1(8ba8b85b1bf415f2f7ad3c75de271c8013254c7f) )
+	ROM_LOAD( "7_7340_palce16v8h-25pc.ic55", 0x800, 0x117, CRC(14ac5a3d) SHA1(92763d15f15f1f2ccc47342c17dc9c105c9212f4) )
+	ROM_LOAD( "7_7540_palce16v8h-25pc.ic59", 0xa00, 0x117, CRC(b90da793) SHA1(b6e32d5bcc41819a830c7ad8c418404b3db247ef) )
 
-	ROM_REGION( 0x080000, "gfx4", 0 ) // same ROMs as some of the other Toki bootlegs
-	ROM_LOAD32_BYTE( "8_tk_801.ic15",  0x000003, 0x10000, CRC(63026cad) SHA1(c8f3898985d99f2a61d4e17eba66b5989a23d0d7) )
-	ROM_LOAD32_BYTE( "8_tk_802.ic22",  0x000002, 0x10000, CRC(48989aa0) SHA1(109c68c9f0966862194226cecc8b269d9307dd25) )
-	ROM_LOAD32_BYTE( "8_tk_803.ic30",  0x000001, 0x10000, CRC(6cd22b18) SHA1(8281cfd46738448b6890c50c64fb72941e169bee) )
+	ROM_REGION( 0x1c0000, "mod8", ROMREGION_ERASEFF ) // on MOD 8 board
 	ROM_LOAD32_BYTE( "8_tk_804.ic37",  0x000000, 0x10000, CRC(e15c1d0f) SHA1(d0d571dd1055d7307379850313216da86b0704e6) )
-	ROM_LOAD32_BYTE( "8_tk_805.ic14",  0x040003, 0x10000, CRC(a7f2ce26) SHA1(6b12b3bd872112b42d91ce3c0d5bc95c0fc0f5b5) )
-	ROM_LOAD32_BYTE( "8_tk_806.ic21",  0x040002, 0x10000, CRC(c2ad9342) SHA1(7c9b5c14c8061e1a57797b79677741b1b98e64fa) )
-	ROM_LOAD32_BYTE( "8_tk_807.ic29",  0x040001, 0x10000, CRC(859e313a) SHA1(18ac471a72b3ed42ba74456789adbe323f723660) )
+	ROM_LOAD32_BYTE( "8_tk_803.ic30",  0x000001, 0x10000, CRC(6cd22b18) SHA1(8281cfd46738448b6890c50c64fb72941e169bee) )
+	ROM_LOAD32_BYTE( "8_tk_802.ic22",  0x000002, 0x10000, CRC(48989aa0) SHA1(109c68c9f0966862194226cecc8b269d9307dd25) )
+	ROM_LOAD32_BYTE( "8_tk_801.ic15",  0x000003, 0x10000, CRC(63026cad) SHA1(c8f3898985d99f2a61d4e17eba66b5989a23d0d7) )
 	ROM_LOAD32_BYTE( "8_tk_808.ic36",  0x040000, 0x10000, CRC(6f4b878a) SHA1(4560b1e705a0eb9fad7fdc11fadf952ff67eb264) )
+	ROM_LOAD32_BYTE( "8_tk_807.ic29",  0x040001, 0x10000, CRC(859e313a) SHA1(18ac471a72b3ed42ba74456789adbe323f723660) )
+	ROM_LOAD32_BYTE( "8_tk_806.ic21",  0x040002, 0x10000, CRC(c2ad9342) SHA1(7c9b5c14c8061e1a57797b79677741b1b98e64fa) )
+	ROM_LOAD32_BYTE( "8_tk_805.ic14",  0x040003, 0x10000, CRC(a7f2ce26) SHA1(6b12b3bd872112b42d91ce3c0d5bc95c0fc0f5b5) )
+	ROM_LOAD32_BYTE( "8_tk_812.ic35",  0x080000, 0x10000, CRC(46a1b821) SHA1(74d9762aef3891463dc100d1bc2d4fdc3c1d163f) )
+	ROM_LOAD32_BYTE( "8_tk_811.ic28",  0x080001, 0x10000, CRC(fbc3d456) SHA1(dd10455f2e6c415fb5e39fb239904c499b38ca3e) )
+	ROM_LOAD32_BYTE( "8_tk_810.ic20",  0x080002, 0x10000, CRC(617c32e6) SHA1(a80f93c83a06acf836e638e4ad2453692622015d) )
+	ROM_LOAD32_BYTE( "8_tk_809.ic13",  0x080003, 0x10000, CRC(feb13d35) SHA1(1b78ce1e48d16e58ad0721b30ab87765ded7d24e) )
+	ROM_LOAD32_BYTE( "8_tk_816.ic34",  0x0c0000, 0x10000, CRC(82ce27f6) SHA1(db29396a336098664f48e3c04930b973a6ffe969) )
+	ROM_LOAD32_BYTE( "8_tk_815.ic27",  0x0c0001, 0x10000, CRC(4c2a72e1) SHA1(52a31f88e02e1689c2fffbbd86cbccd0bdab7dcc) )
+	ROM_LOAD32_BYTE( "8_tk_814.ic19",  0x0c0002, 0x10000, CRC(2a11c0f0) SHA1(f9b1910c4932f5b95e5a9a8e8d5376c7210bcde7) )
+	ROM_LOAD32_BYTE( "8_tk_813.ic12",  0x0c0003, 0x10000, CRC(5b365637) SHA1(434775b0614d904beaf40d7e00c1eaf59b704cb1) )
+	ROM_LOAD32_BYTE( "8_tk_828.ic31",  0x180000, 0x10000, CRC(a6fae34b) SHA1(d9a276d30bdcc25d9cd299c2502cf910273890f6) )
+	ROM_LOAD32_BYTE( "8_tk_827.ic24",  0x180001, 0x10000, CRC(d254ae6c) SHA1(cdbdd7d7c6cd4de8b8a0f54e1543caba5f3d11cb) )
+	ROM_LOAD32_BYTE( "8_tk_826.ic16",  0x180002, 0x10000, CRC(d3a2a038) SHA1(a2a020397a427f5fd401aad09048c7d4a21cd728) )
+	ROM_LOAD32_BYTE( "8_tk_825.ic9",   0x180003, 0x10000, CRC(6d04def0) SHA1(36f23b0893dfae6cf4c6f4414ff54bb13cfdad41) )
 
-	ROM_REGION( 0x157, "plds", 0 )
+	ROM_REGION( 0x117, "plds", 0 )
 	ROM_LOAD( "5_5140_palce16v8h-25pc.ic9",  0x000, 0x117, CRC(5268473b) SHA1(44a454f6f77ff877b0a75ba3ad93240f1072e7a2) )
 	ROM_LOAD( "5_5240_palce16v8h-25pc.ic8",  0x000, 0x117, CRC(8bda1d44) SHA1(9ca1c44286d0f467fdc8bba97189dd64998fe5cb) )
 	ROM_LOAD( "6_604_gal16v8-20hb1.ic13",    0x000, 0x117, NO_DUMP )
-	ROM_LOAD( "7_7140_gal20v8-20hb1.ic7",    0x000, 0x157, CRC(c61d776f) SHA1(852d62126d0548d1a5b90c2f945d07877c54ebcd) )
-	ROM_LOAD( "7_7240_gal20v8-20hb1.ic54",   0x000, 0x157, CRC(ca393ed5) SHA1(8ba8b85b1bf415f2f7ad3c75de271c8013254c7f) )
-	ROM_LOAD( "7_7340_palce16v8h-25pc.ic55", 0x000, 0x117, CRC(14ac5a3d) SHA1(92763d15f15f1f2ccc47342c17dc9c105c9212f4) )
-	ROM_LOAD( "7_7440_palce16v8h-25pc.ic9",  0x000, 0x117, CRC(ef91df6b) SHA1(bb8cab1610658676453a25b9724f53b7301b0a3f) )
-	ROM_LOAD( "7_7540_palce16v8h-25pc.ic59", 0x000, 0x117, CRC(b90da793) SHA1(b6e32d5bcc41819a830c7ad8c418404b3db247ef) )
-	ROM_LOAD( "7_7640_gal20v8-20hb1.ic44",   0x000, 0x157, CRC(ce03bb39) SHA1(355cc48238f82796befb454adec84bfb50bf3184) )
 	ROM_LOAD( "51_503_palce16v8h-25pc.ic46", 0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
 
 	ROM_REGION( 0x200, "mod21", 0 ) // on MOD 21/1 board
@@ -628,29 +590,7 @@ ROM_START( tokim )
 	ROM_LOAD( "21_202_82s129.ic12",   0x0100, 0x100, CRC(e434128a) SHA1(ef0f6d8daef8b25211095577a182cdf120a272c1) )
 ROM_END
 
-// reorganize graphics into something we can decode with a single pass
-void toki_ms_state::descramble_16x16tiles(uint8_t* src, int len)
-{
-	std::vector<uint8_t> buffer(len);
-	{
-		for (int i = 0; i < len; i++)
-		{
-			int j = bitswap<20>(i, 19,18,17,16,15,12,11,10,9,8,7,6,5,14,13,4,3,2,1,0);
-			buffer[j] = src[i];
-		}
-
-		std::copy(buffer.begin(), buffer.end(), &src[0]);
-	}
-}
-
-void toki_ms_state::init_tokim()
-{
-	descramble_16x16tiles(memregion("gfx3")->base(), memregion("gfx3")->bytes());
-	descramble_16x16tiles(memregion("gfx4")->base(), memregion("gfx4")->bytes());
-	// gfx3 is 8x8 tiles
-}
-
 } // anonymous namespace
 
 
-GAME( 1991, tokim, toki, tokim, tokim, toki_ms_state, init_tokim, ROT0, "bootleg", "Toki (Modular System)", MACHINE_IMPERFECT_SOUND )
+GAME( 1991, tokim, toki, tokim, tokim, toki_ms_state, empty_init, ROT0, "bootleg", "Toki (Modular System)", MACHINE_IMPERFECT_SOUND )

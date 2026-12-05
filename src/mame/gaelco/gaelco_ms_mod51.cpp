@@ -39,10 +39,10 @@
     set corrections as Twin Cobra's (207) and Slap Fight's (one line with
     vertical PROM 203) do. In the cages with a GAL sync generator, whose pin
     17 is the vertical sync of the boards (see gaelco_ms_timing.cpp), it
-    gives the positions fitted for Gals Panic exactly, and puts the sprites
-    of Big Karnak, Euro League, Splash, World Rally and Xor World within 2
-    pixels of the positions fitted against their tile layers. The lower
-    entries are drawn over the higher ones.
+    gives the positions fitted for Gals Panic exactly, and aligns the sprites
+    with the tile layers as a real Iron Balls board does, as the original
+    games do on Big Karnak, Splash and World Rally, and within 2 pixels on
+    Euro League. The lower entries are drawn over the higher ones.
 
     The line buffer keeps the pixel of the lowest entry, and a colour bit can
     put it behind a tile layer: colour bit 3 puts the sprite in front of the

@@ -39,6 +39,7 @@
 
 #include "gaelco_ms_mod51.h"
 #include "gaelco_ms_mod7.h"
+#include "gaelco_ms_mod8.h"
 #include "gaelco_ms_mod9.h"
 
 #include "cpu/m68000/m68000.h"
@@ -60,6 +61,7 @@ public:
 		, m_gfxdecode(*this, "gfxdecode")
 		, m_mod51(*this, "mod51")
 		, m_mod7(*this, "mod7")
+		, m_mod8(*this, "mod8")
 		, m_mod9(*this, "mod9")
 		, m_spriteram(*this, "spriteram")
 		, m_prgbank(*this,"prgbank")
@@ -69,17 +71,18 @@ public:
 
 	void wrally_ms(machine_config &config) ATTR_COLD;
 
-	void init_wrally_ms() ATTR_COLD;
-
 protected:
 	virtual void machine_start() override ATTR_COLD;
 
 private:
+	enum : u8 { LAYER_MIDDLE, LAYER_FRONT, LAYER_BACK };
+
 	required_device<cpu_device> m_maincpu;
 	required_device<screen_device> m_screen;
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod7_device> m_mod7;
+	required_device<gaelco_ms_mod8_device> m_mod8;
 	required_device<gaelco_ms_mod9_device> m_mod9;
 	required_shared_ptr<u16> m_spriteram;
 	required_memory_bank m_prgbank;
@@ -91,34 +94,11 @@ private:
 	u32 sprite_priority(u8 attr, u8 color) { return BIT(color, 3) ? GFX_PMASK_4 : 0; } // behind bg tiles with attribute bit 5
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
-	void tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
-	void bg_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
-	void bg2_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
-
 	void okim6295_bankswitch_w(u8 data);
-
-	void descramble_16x16tiles(u8 *src, int len) ATTR_COLD;
 
 	void wrally_ms_map(address_map &map) ATTR_COLD;
 	void oki_map(address_map &map) ATTR_COLD;
 };
-
-void wrally_ms_state::tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	code &= 0xfff;
-	color &= 0xf;
-}
-
-void wrally_ms_state::bg_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	code &= 0xfff;
-	category = BIT(attr_word, 5);
-}
-
-void wrally_ms_state::bg2_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	code &= 0x1fff;
-}
 
 void wrally_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
 {
@@ -134,13 +114,13 @@ u32 wrally_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, 
 	screen.priority().fill(0, cliprect);
 	bitmap.fill(0, cliprect);
 
-	m_mod7->draw(2, screen, bitmap, cliprect, 0, 1);
-	m_mod7->draw(1, screen, bitmap, cliprect, TILEMAP_DRAW_CATEGORY(0), 2);
-	m_mod7->draw(1, screen, bitmap, cliprect, TILEMAP_DRAW_CATEGORY(1), 4);
+	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect, 0, 1);
+	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_CATEGORY(0), 2);
+	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_CATEGORY(1), 4);
 
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(3), screen.priority());
+	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
 
-	m_mod7->draw(0, screen, bitmap, cliprect);
+	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
 
 	return 0;
 }
@@ -230,17 +210,6 @@ static INPUT_PORTS_START( wrally_ms )
 	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
 INPUT_PORTS_END
 
-static const gfx_layout tiles8x8x4_layout =
-{
-	8,8,
-	RGN_FRAC(1,1),
-	4,
-	{ 0,8,16,24 },
-	{ 0,1,2,3,4,5,6,7 },
-	{ STEP8(0,32) },
-	16 * 16
-};
-
 static const gfx_layout tiles16x16x4_layout =
 {
 	16,16,
@@ -253,9 +222,6 @@ static const gfx_layout tiles16x16x4_layout =
 };
 
 static GFXDECODE_START( gfx_wrally_ms )
-	GFXDECODE_ENTRY( "gfx1", 0, tiles8x8x4_layout, 0, 16 )
-	GFXDECODE_ENTRY( "gfx2", 0, tiles16x16x4_layout, 0, 32 )
-	GFXDECODE_ENTRY( "gfx3", 0, tiles16x16x4_layout, 0, 32 )
 	GFXDECODE_ENTRY( "sprites", 0, tiles16x16x4_layout, 0x200, 16 )
 GFXDECODE_END
 
@@ -275,34 +241,13 @@ void wrally_ms_state::okim6295_bankswitch_w(u8 data)
 }
 
 
-// Reorganize graphics into something we can decode with a single pass
-void wrally_ms_state::descramble_16x16tiles(u8 *src, int len)
-{
-	std::vector<u8> buffer(len);
-	{
-		for (int i = 0; i < len; i++)
-		{
-			int j = bitswap<20>(i, 19,18,17,16,15,12,11,10,9,8,7,6,5,14,13,4,3,2,1,0);
-			buffer[j] = src[i];
-		}
-
-		std::copy(buffer.begin(), buffer.end(), &src[0]);
-	}
-}
-
-void wrally_ms_state::init_wrally_ms()
-{
-	descramble_16x16tiles(memregion("gfx2")->base(), memregion("gfx2")->bytes());
-	descramble_16x16tiles(memregion("gfx3")->base(), memregion("gfx3")->bytes());
-}
-
 void wrally_ms_state::wrally_ms(machine_config &config)
 {
 	M68000(config, m_maincpu, 20_MHz_XTAL / 2);
 	m_maincpu->set_addrmap(AS_PROGRAM, &wrally_ms_state::wrally_ms_map);
 
 	SCREEN(config, m_screen);
-	m_screen->set_raw(28_MHz_XTAL / 4, 465, 0, 384, 264, 0, 240);
+	m_screen->set_raw(28_MHz_XTAL / 4, 464, 0, 384, 264, 0, 240);
 	m_screen->set_screen_update(FUNC(wrally_ms_state::screen_update));
 	m_screen->set_palette(m_mod9);
 
@@ -320,23 +265,13 @@ void wrally_ms_state::wrally_ms(machine_config &config)
 	m_mod9->in_callback<3>().set_ioport("DSW2");
 	m_mod9->add_route(ALL_OUTPUTS, "mono", 1.0);
 
-	// one RAM area for each layer; what registers 2-5 do is unknown, the text layer doesn't scroll
 	GAELCO_MS_MOD7(config, m_mod7);
-	m_mod7->set_gfxdecode(m_gfxdecode);
-	m_mod7->set_layer(0, 0, 8, 64, 32);
-	m_mod7->set_layer_ram(0, 0, 0, 0, 1, 2);
-	m_mod7->set_layer_scroll(0, -1, -1, 64, 0);
-	m_mod7->set_layer_transparent_pen(0, 15);
-	m_mod7->set_tile_callback(0, FUNC(wrally_ms_state::tx_tile_cb));
-	m_mod7->set_layer(1, 2, 16, 64, 32);
-	m_mod7->set_layer_ram(1, 1, 0, 1, 1, 2);
-	m_mod7->set_layer_scroll(1, 0, 1, 64, 0);
-	m_mod7->set_layer_transparent_pen(1, 0);
-	m_mod7->set_tile_callback(1, FUNC(wrally_ms_state::bg_tile_cb));
-	m_mod7->set_layer(2, 1, 16, 64, 32);
-	m_mod7->set_layer_ram(2, 2, 0, 2, 1, 2);
-	m_mod7->set_layer_scroll(2, 6, 7, 64, 0);
-	m_mod7->set_tile_callback(2, FUNC(wrally_ms_state::bg2_tile_cb));
+	m_mod7->set_mod8(m_mod8);
+	m_mod7->set_timing(m_mod9);
+	m_mod7->set_layer_transparent_pen(LAYER_MIDDLE, 0);
+	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
+
+	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod9);
@@ -374,55 +309,42 @@ ROM_START( wrallym )
 	ROM_LOAD16_BYTE( "mod_6-esp-2_pds_0_coche_27c512.u6", 0x100000, 0x010000, CRC(362c8f1e) SHA1(013499bf78fc9806f988354ca17e99e9cc2f7f71) )
 	ROM_LOAD16_BYTE( "mod_6-esp-2_pds_1_coche_27c512.u5", 0x100001, 0x010000, CRC(f87e0e9b) SHA1(55eec7612baede958e0abffe426945d85726ffdc) )
 
-	ROM_REGION( 0x10000, "gfx1", 0 ) // 8x8
-	// all ROMs 11xxxxxxxxxxxxxx = 0x00 (last 3/4 0x00)
-	ROM_LOAD32_BYTE( "mod_8-2_fijas_a_23-11_27c512.ic15", 0x000003, 0x4000, CRC(0241312b) SHA1(3a912731cd85bfdf4789d994580729f407eaace2) )
-	ROM_IGNORE(0xc000)
-	ROM_LOAD32_BYTE( "mod_8-2_fijas_b_23-11_27c512.ic22", 0x000002, 0x4000, CRC(44a2fc73) SHA1(90353c54ec0bd26f3e290b3b03cbfc120b85cfe2) )
-	ROM_IGNORE(0xc000)
-	ROM_LOAD32_BYTE( "mod_8-2_fijas_c_23-11_27c512.ic30", 0x000001, 0x4000, CRC(b9e94ba5) SHA1(50c9ba5455a7383f07f13a851d50444477e83ff4) )
-	ROM_IGNORE(0xc000)
-	ROM_LOAD32_BYTE( "mod_8-2_fijas_d_23-11_27c512.ic37", 0x000000, 0x4000, CRC(96644b11) SHA1(4f6a972610ad043d13df6157975739be141ff1e7) )
-	ROM_IGNORE(0xc000)
+	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on MOD 7/3 board
+	ROM_LOAD( "mod_7-3_71_espe_gal20v8as.ic7", 0x000, 0x157, CRC(b0644601) SHA1(8b0410006bdffe552ee27d027bdb5b3c642fe49c) )
+	ROM_LOAD( "mod_7-3_74fl_gal16v8as.ic9",    0x200, 0x117, CRC(2634cce1) SHA1(e7ac65e24bae2973eb1ac914797e3b3140c267eb) )
+	ROM_LOAD( "mod_7-3_76fl_gal20v8as.ic44",   0x400, 0x157, CRC(c1dba1d1) SHA1(cc12fe58b3d597e8c5aa3b3d8c5b41ba1ea3ad32) )
+	ROM_LOAD( "mod_7-3_72fl_gal20v8as.ic54",   0x600, 0x157, CRC(e9ec1e9e) SHA1(90d74aa6e15a3bba93c8264baffc72545be1474f) )
+	ROM_LOAD( "mod_7-3_73fl_gal16v8as.ic55",   0x800, 0x117, CRC(e112efd9) SHA1(8005da091200f2482c0ff5bf8f9c0fd2ab767fac) )
+	ROM_LOAD( "mod_7-3_75fl_gal16v8as.ic59",   0xa00, 0x117, CRC(b3e2f5c5) SHA1(d03fbcb28818c8a29ed42369ce4a6734f2a87b4f) )
 
-	ROM_REGION( 0xc0000, "gfx2", 0 )
-	ROM_LOAD32_BYTE( "mod_8-2_la-i_27c010.ic13", 0x000003, 0x10000, CRC(c1b2f2e6) SHA1(4555f0024289d395484c172cff58544b73e92ddb) )
-	ROM_CONTINUE(0x080003, 0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_lb-j_27c010.ic20", 0x000002, 0x10000, CRC(f0dbd657) SHA1(2fb269d3e90d1211f1c4ecf4ef4c785fed0f1111) )
-	ROM_CONTINUE(0x080002, 0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_lc_k_27c010.ic28", 0x000001, 0x10000, CRC(f09f8067) SHA1(bbfe21cefce2307f87a3416af1767fa4b30da446) )
-	ROM_CONTINUE(0x080001, 0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_ld-l_27c010.ic35", 0x000000, 0x10000, CRC(4feb7aab) SHA1(86f222cb95bd7366ec921b2da438847c3679ab46) )
-	ROM_CONTINUE(0x080000, 0x10000)
-	// All ROMs 1xxxxxxxxxxxxxxxx = 0xFF (2nd half 0xff)
-	ROM_LOAD32_BYTE( "mod_8-2_fon_he_27c1001.ic12", 0x040003, 0x10000, CRC(0279bb03) SHA1(fde2613164651c738469bbfe1a5918c89c0f3cb2) )
-	ROM_IGNORE(0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_fon_hf_27c1001.ic19", 0x040002, 0x10000, CRC(221c3249) SHA1(2a8f3d93dddc38ed38ee330687fc970507316b02) )
-	ROM_IGNORE(0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_fon_hg_27c1001.ic27", 0x040001, 0x10000, CRC(f186dcca) SHA1(6dbf2438862592bb0e8647b6aaca4747ad8e2755) )
-	ROM_IGNORE(0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_fon_hh_27c1001.ic34", 0x040000, 0x10000, CRC(2e73266c) SHA1(1a7a668483e30bf664aa037f86d4a73033dab83b) )
-	ROM_IGNORE(0x10000)
-
-	ROM_REGION( 0x80000, "gfx3", 0 )
-	// All ROMs 1xxxxxxxxxxxxxxxx = 0x00 (2nd half 0x00)
-	ROM_LOAD32_BYTE( "mod_8-2_ned_la_27c1001.ic11", 0x000003, 0x10000, CRC(6b8b4d0d) SHA1(165a6e54004fd2249a8a26554a45a6940ca3873f) )
-	ROM_IGNORE(0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_ned_lb_27c1001.ic18", 0x000002, 0x10000, CRC(f00783aa) SHA1(3f2025dba2dfa863b754aaaadf0e0de4a2546c0c) )
-	ROM_IGNORE(0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_ned_lc_27c1001.ic26", 0x000001, 0x10000, CRC(f346ad2c) SHA1(2e335dab1d6a7cc7087e7be17013e1bd63f22f51) )
-	ROM_IGNORE(0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_ned_ld_27c1001.ic33", 0x000000, 0x10000, CRC(79e991af) SHA1(45163d8692926512e47ddfea8c32848a74910e9d) )
-	ROM_IGNORE(0x10000)
-	// All ROMs 1xxxxxxxxxxxxxxxx = 0x00 (2nd half 0x00)
-	ROM_LOAD32_BYTE( "mod_8-2_hed_he_27c1001.ic9",  0x040003, 0x10000, CRC(9f90fa11) SHA1(f5ebebb8e9cab802193ebd61449ca922ed9db380) )
-	ROM_IGNORE(0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_ned_hf_27c1001.ic17", 0x040002, 0x10000, CRC(b3ae8c46) SHA1(f37bbd8ac5a3e0b3a3419ef9cf7bea5fe9600c77) )
-	ROM_IGNORE(0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_ned_hg_27c1001.ic25", 0x040001, 0x10000, CRC(d362172d) SHA1(f9b1e26a8b4b55e48e5b94ba9270e2e3bf82fec2) )
-	ROM_IGNORE(0x10000)
-	ROM_LOAD32_BYTE( "mod_8-2_ned_hh_27c1001.ic32", 0x040000, 0x10000, CRC(4a3e115c) SHA1(130094a6a4bb62f61a42e9e9cef12ae7215724f7) )
-	ROM_IGNORE(0x10000)
+	ROM_REGION( 0x380000, "mod8", ROMREGION_ERASEFF ) // on MOD 8/2 board
+	// 11xxxxxxxxxxxxxx = 0x00 (last 3/4 0x00)
+	ROM_LOAD32_BYTE( "mod_8-2_fijas_d_23-11_27c512.ic37", 0x000000, 0x10000, CRC(96644b11) SHA1(4f6a972610ad043d13df6157975739be141ff1e7) )
+	ROM_RELOAD(                                           0x040000, 0x10000 )
+	ROM_LOAD32_BYTE( "mod_8-2_fijas_c_23-11_27c512.ic30", 0x000001, 0x10000, CRC(b9e94ba5) SHA1(50c9ba5455a7383f07f13a851d50444477e83ff4) )
+	ROM_RELOAD(                                           0x040001, 0x10000 )
+	ROM_LOAD32_BYTE( "mod_8-2_fijas_b_23-11_27c512.ic22", 0x000002, 0x10000, CRC(44a2fc73) SHA1(90353c54ec0bd26f3e290b3b03cbfc120b85cfe2) )
+	ROM_RELOAD(                                           0x040002, 0x10000 )
+	ROM_LOAD32_BYTE( "mod_8-2_fijas_a_23-11_27c512.ic15", 0x000003, 0x10000, CRC(0241312b) SHA1(3a912731cd85bfdf4789d994580729f407eaace2) )
+	ROM_RELOAD(                                           0x040003, 0x10000 )
+	ROM_LOAD32_BYTE( "mod_8-2_ld-l_27c010.ic35",          0x100000, 0x20000, CRC(4feb7aab) SHA1(86f222cb95bd7366ec921b2da438847c3679ab46) )
+	ROM_LOAD32_BYTE( "mod_8-2_lc_k_27c010.ic28",          0x100001, 0x20000, CRC(f09f8067) SHA1(bbfe21cefce2307f87a3416af1767fa4b30da446) )
+	ROM_LOAD32_BYTE( "mod_8-2_lb-j_27c010.ic20",          0x100002, 0x20000, CRC(f0dbd657) SHA1(2fb269d3e90d1211f1c4ecf4ef4c785fed0f1111) )
+	ROM_LOAD32_BYTE( "mod_8-2_la-i_27c010.ic13",          0x100003, 0x20000, CRC(c1b2f2e6) SHA1(4555f0024289d395484c172cff58544b73e92ddb) )
+	// 1xxxxxxxxxxxxxxxx = 0xFF (2nd half 0xff)
+	ROM_LOAD32_BYTE( "mod_8-2_fon_hh_27c1001.ic34",       0x180000, 0x20000, CRC(2e73266c) SHA1(1a7a668483e30bf664aa037f86d4a73033dab83b) )
+	ROM_LOAD32_BYTE( "mod_8-2_fon_hg_27c1001.ic27",       0x180001, 0x20000, CRC(f186dcca) SHA1(6dbf2438862592bb0e8647b6aaca4747ad8e2755) )
+	ROM_LOAD32_BYTE( "mod_8-2_fon_hf_27c1001.ic19",       0x180002, 0x20000, CRC(221c3249) SHA1(2a8f3d93dddc38ed38ee330687fc970507316b02) )
+	ROM_LOAD32_BYTE( "mod_8-2_fon_he_27c1001.ic12",       0x180003, 0x20000, CRC(0279bb03) SHA1(fde2613164651c738469bbfe1a5918c89c0f3cb2) )
+	// 1xxxxxxxxxxxxxxxx = 0x00 (2nd half 0x00)
+	ROM_LOAD32_BYTE( "mod_8-2_ned_ld_27c1001.ic33",       0x200000, 0x20000, CRC(79e991af) SHA1(45163d8692926512e47ddfea8c32848a74910e9d) )
+	ROM_LOAD32_BYTE( "mod_8-2_ned_lc_27c1001.ic26",       0x200001, 0x20000, CRC(f346ad2c) SHA1(2e335dab1d6a7cc7087e7be17013e1bd63f22f51) )
+	ROM_LOAD32_BYTE( "mod_8-2_ned_lb_27c1001.ic18",       0x200002, 0x20000, CRC(f00783aa) SHA1(3f2025dba2dfa863b754aaaadf0e0de4a2546c0c) )
+	ROM_LOAD32_BYTE( "mod_8-2_ned_la_27c1001.ic11",       0x200003, 0x20000, CRC(6b8b4d0d) SHA1(165a6e54004fd2249a8a26554a45a6940ca3873f) )
+	ROM_LOAD32_BYTE( "mod_8-2_ned_hh_27c1001.ic32",       0x280000, 0x20000, CRC(4a3e115c) SHA1(130094a6a4bb62f61a42e9e9cef12ae7215724f7) )
+	ROM_LOAD32_BYTE( "mod_8-2_ned_hg_27c1001.ic25",       0x280001, 0x20000, CRC(d362172d) SHA1(f9b1e26a8b4b55e48e5b94ba9270e2e3bf82fec2) )
+	ROM_LOAD32_BYTE( "mod_8-2_ned_hf_27c1001.ic17",       0x280002, 0x20000, CRC(b3ae8c46) SHA1(f37bbd8ac5a3e0b3a3419ef9cf7bea5fe9600c77) )
+	ROM_LOAD32_BYTE( "mod_8-2_ned_he_27c1001.ic10",       0x280003, 0x20000, CRC(9f90fa11) SHA1(f5ebebb8e9cab802193ebd61449ca922ed9db380) )
 
 	ROM_REGION( 0x80000, "sprites", ROMREGION_ERASEFF | ROMREGION_INVERT )
 	ROM_LOAD32_BYTE( "mod_5-1_mov_la_23-11_27c512.ic3",  0x000003, 0x010000, CRC(8a5f3713) SHA1(73a8ccebfe55daf17ab91cc57cdca866477ba09f) )
@@ -442,16 +364,10 @@ ROM_START( wrallym )
 	ROM_LOAD( "aud-oki_sorally_2_27c040.bin", 0x080000, 0x080000, CRC(09967f05) SHA1(56306414bcc73e0880d3f069666f3c696d687009) )
 
 	ROM_REGION( 0x157, "mod9:timing", 0 ) // on MOD 9/2 board
-	ROM_LOAD( "mod_9-2_92fl_gal20v8as.ic18", 0x000, 0x157, CRC(3a1465c2) SHA1(c98227c29301fdff7ab8144222ff0c257412dd78) )
+	ROM_LOAD( "mod_9-2_92fl_gal20v8as.ic18", 0x000, 0x157, BAD_DUMP CRC(d123dec1) SHA1(e68b91467924d3f94aa0495feeeeeee273a8b443) ) // not dumped, assumed to be the same as Splash's 9250
 
-	ROM_REGION( 0x157, "plds", ROMREGION_ERASE00 )
+	ROM_REGION( 0x117, "plds", ROMREGION_ERASE00 )
 	ROM_LOAD( "mod_51-1_p0503_pal16r6a.ic46",   0x0000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
-	ROM_LOAD( "mod_7-3_71_espe_gal20v8as.ic7",  0x0000, 0x157, CRC(b0644601) SHA1(8b0410006bdffe552ee27d027bdb5b3c642fe49c) )
-	ROM_LOAD( "mod_7-3_72fl_gal20v8as.ic54",    0x0000, 0x157, CRC(e9ec1e9e) SHA1(90d74aa6e15a3bba93c8264baffc72545be1474f) )
-	ROM_LOAD( "mod_7-3_73fl_gal16v8as.ic55",    0x0000, 0x117, CRC(e112efd9) SHA1(8005da091200f2482c0ff5bf8f9c0fd2ab767fac) )
-	ROM_LOAD( "mod_7-3_74fl_gal16v8as.ic9",     0x0000, 0x117, CRC(2634cce1) SHA1(e7ac65e24bae2973eb1ac914797e3b3140c267eb) )
-	ROM_LOAD( "mod_7-3_75fl_gal16v8as.ic59",    0x0000, 0x117, CRC(b3e2f5c5) SHA1(d03fbcb28818c8a29ed42369ce4a6734f2a87b4f) )
-	ROM_LOAD( "mod_7-3_76fl_gal20v8as.ic44",    0x0000, 0x157, CRC(c1dba1d1) SHA1(cc12fe58b3d597e8c5aa3b3d8c5b41ba1ea3ad32) )
 	ROM_LOAD( "mod_5-1_52fx_gal16v8.ic8",       0x0000, 0x117, CRC(f3d686c9) SHA1(6bc1bd40f49663e776c0d40b2f146338a2057097) )
 	ROM_LOAD( "mod_5-1_51fx_gal16v8.ic9",       0x0000, 0x117, CRC(0070e8b9) SHA1(8a3ef9445599dc88c001a919e01f47844eec81eb) )
 	ROM_LOAD( "mod_6-esp-2_16fl_gal16v8as.u20", 0x0000, 0x117, CRC(fe9294d1) SHA1(e64539a5e661acc21fe040a1a478a63ea9bf7ab8) )
@@ -462,4 +378,4 @@ ROM_END
 } // anonymous namespace
 
 // World Rally was originally developed using the Modular System, so this isn't a bootleg, it's the original development version
-GAME( 1992, wrallym, wrally, wrally_ms, wrally_ms, wrally_ms_state, init_wrally_ms, ROT0, "Gaelco", "World Rallye Championship (prototype on Modular System, 23 Nov 1992)", 0 ) // 23/11/1992
+GAME( 1992, wrallym, wrally, wrally_ms, wrally_ms, wrally_ms_state, empty_init, ROT0, "Gaelco", "World Rallye Championship (prototype on Modular System, 23 Nov 1992)", 0 ) // 23/11/1992

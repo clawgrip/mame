@@ -28,8 +28,8 @@
     the list of the other cages with A9 and A10 swapped.
 
     TODO:
-    - the layer offsets and priorities, taken from Splash (Modular System), whose MOD 9/2 timing GAL has
-      the same label; what scroll registers 4 and 5 and bit 15 of register 2 do
+    - the layer priorities, taken from Splash (Modular System); what tilemap board registers 4 and 5 and
+      bit 15 of register 2 do
     - the program RAM size: the copy needs 0x40400-0x5f827
     - DIP switches 1, 2 and 8 of SW1 (debugging options of the beta?)
     - sprite attribute bit 4, set with colour bit 3 and on a few other sprites (priority?)
@@ -39,14 +39,13 @@
 
 #include "gaelco_ms_mod51.h"
 #include "gaelco_ms_mod7.h"
+#include "gaelco_ms_mod8.h"
 #include "gaelco_ms_mod9.h"
 
 #include "cpu/m68000/m68000.h"
 
 #include "screen.h"
 #include "speaker.h"
-
-#include <vector>
 
 
 namespace {
@@ -60,21 +59,21 @@ public:
 		m_gfxdecode(*this, "gfxdecode"),
 		m_mod51(*this, "mod51"),
 		m_mod7(*this, "mod7"),
+		m_mod8(*this, "mod8"),
 		m_mod9(*this, "mod9"),
 		m_spriteram(*this, "spriteram")
 	{ }
 
 	void ironballm(machine_config &config) ATTR_COLD;
 
-	void init_ironballm() ATTR_COLD;
-
 private:
-	enum : u8 { LAYER_FRONT, LAYER_MIDDLE, LAYER_BACK };
+	enum : u8 { LAYER_MIDDLE, LAYER_FRONT, LAYER_BACK };
 
 	required_device<cpu_device> m_maincpu;
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod7_device> m_mod7;
+	required_device<gaelco_ms_mod8_device> m_mod8;
 	required_device<gaelco_ms_mod9_device> m_mod9;
 	required_shared_ptr<u16> m_spriteram;
 
@@ -104,8 +103,8 @@ void ironball_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bo
 u32 ironball_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
 	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
-	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(3));
+	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES);
+	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
 	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
 
 	return 0;
@@ -179,17 +178,6 @@ static INPUT_PORTS_START( ironballm )
 INPUT_PORTS_END
 
 
-static const gfx_layout tiles8x8x4_layout =
-{
-	8, 8,
-	RGN_FRAC(1, 1),
-	4,
-	{ 0, 8, 16, 24 },
-	{ STEP8(0, 1) },
-	{ STEP8(0, 32) },
-	8 * 32
-};
-
 static const gfx_layout tiles16x16x4_layout =
 {
 	16, 16,
@@ -202,22 +190,9 @@ static const gfx_layout tiles16x16x4_layout =
 };
 
 static GFXDECODE_START( gfx_ironballm )
-	GFXDECODE_ENTRY( "front",   0, tiles8x8x4_layout,   0x000, 32 )
-	GFXDECODE_ENTRY( "middle",  0, tiles8x8x4_layout,   0x000, 32 )
-	GFXDECODE_ENTRY( "back",    0, tiles16x16x4_layout, 0x000, 32 )
 	GFXDECODE_ENTRY( "sprites", 0, tiles16x16x4_layout, 0x200, 16 )
 GFXDECODE_END
 
-
-void ironball_ms_state::init_ironballm()
-{
-	// the MOD 8/2 board keeps the four 8x8 quarters of each 16x16 tile 256 tiles apart
-	u8 *const src = memregion("back")->base();
-	u32 const len = memregion("back")->bytes();
-	std::vector<u8> buffer(src, src + len);
-	for (u32 i = 0; i < len; i++)
-		src[bitswap<20>(i, 19, 18, 17, 16, 15, 12, 11, 10, 9, 8, 7, 6, 5, 14, 13, 4, 3, 2, 1, 0)] = buffer[i];
-}
 
 void ironball_ms_state::ironballm(machine_config &config)
 {
@@ -242,20 +217,13 @@ void ironball_ms_state::ironballm(machine_config &config)
 	m_mod9->in_callback<3>().set_ioport("DSW2");
 	m_mod9->add_route(ALL_OUTPUTS, "mono", 1.0);
 
-	// one RAM area for each layer; the front layer covers the playfield with pen 0 between levels
 	GAELCO_MS_MOD7(config, m_mod7);
-	m_mod7->set_gfxdecode(m_gfxdecode);
-	m_mod7->set_layer(LAYER_FRONT, 0, 8, 64, 32);
-	m_mod7->set_layer_ram(LAYER_FRONT, 0, 0, 0, 1, 2);
-	m_mod7->set_layer_scroll(LAYER_FRONT, 2, 3, 64, 0);
-	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
-	m_mod7->set_layer(LAYER_MIDDLE, 1, 8, 64, 32);
-	m_mod7->set_layer_ram(LAYER_MIDDLE, 1, 0, 1, 1, 2);
-	m_mod7->set_layer_scroll(LAYER_MIDDLE, 0, 1, 66, 0);
+	m_mod7->set_mod8(m_mod8);
+	m_mod7->set_timing(m_mod9);
 	m_mod7->set_layer_transparent_pen(LAYER_MIDDLE, 0);
-	m_mod7->set_layer(LAYER_BACK, 2, 16, 64, 32);
-	m_mod7->set_layer_ram(LAYER_BACK, 2, 0, 2, 1, 2);
-	m_mod7->set_layer_scroll(LAYER_BACK, 6, 7, 68, 0);
+	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15); // the program covers the playfield with pen 0 between levels
+
+	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod9);
@@ -270,23 +238,95 @@ ROM_START( ironballm )
 	ROM_LOAD16_BYTE( "mod_6_esp_iron_even_27c512.bin", 0x00000, 0x10000, CRC(99342bf4) SHA1(76f10fb76cb0e22a9a99a3a050f27c4f098e79d9) )
 	ROM_LOAD16_BYTE( "mod_6_esp_iron_odd_27c512.bin",  0x00001, 0x10000, CRC(40869935) SHA1(6006af6cddd40d7d1348894332cadd884caa15de) )
 
-	ROM_REGION( 0x40000, "front", 0 ) // on the MOD 8/2 board
-	ROM_LOAD32_BYTE( "mod_8-2_f1_27c512.ic37", 0x00000, 0x10000, CRC(c49f59a9) SHA1(429606db9867be58d81c0337ad7958631153f221) )
-	ROM_LOAD32_BYTE( "mod_8-2_f2_27c512.ic30", 0x00001, 0x10000, CRC(16140816) SHA1(b5b63ec697a60c38adfd223845c0d1c373191c4b) )
-	ROM_LOAD32_BYTE( "mod_8-2_f3_27c512.ic22", 0x00002, 0x10000, CRC(4ad6a8bd) SHA1(72338eb0be8c30b04f944583306a40583049bf5c) )
-	ROM_LOAD32_BYTE( "mod_8-2_f4_27c512.ic15", 0x00003, 0x10000, CRC(ff39b705) SHA1(fc15258057ea4d37625eac6351628cd43220db96) )
+	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on the MOD 7/4 board
+	ROM_LOAD( "mod_7-4_71fa_gal20v8.ic7",     0x000, 0x157, NO_DUMP )
+	ROM_LOAD( "mod_7-4_74fl_gal16v8.ic9",     0x200, 0x117, BAD_DUMP CRC(2634cce1) SHA1(e7ac65e24bae2973eb1ac914797e3b3140c267eb) ) // not dumped, assumed to be the same as World Rally's 74FL
+	ROM_LOAD( "mod_7-4_76fa_gal20v8.ic44",    0x400, 0x157, NO_DUMP )
+	ROM_LOAD( "mod_7-4_7250-fl_gal20v8.ic54", 0x600, 0x157, BAD_DUMP CRC(e9ec1e9e) SHA1(90d74aa6e15a3bba93c8264baffc72545be1474f) ) // not dumped, assumed to be the same as Splash's 7250 and World Rally's 72FL
+	ROM_LOAD( "mod_7-4_73fa_gal16v8.ic55",    0x800, 0x117, NO_DUMP )
+	ROM_LOAD( "mod_7-4_75fl_gal16v8.ic59",    0xa00, 0x117, BAD_DUMP CRC(b3e2f5c5) SHA1(d03fbcb28818c8a29ed42369ce4a6734f2a87b4f) ) // not dumped, assumed to be the same as World Rally's 75FL
+	// not dumped, contents that fit the program and the graphics
+	// IC7: front, back and middle layer in EPROM rows 0, 2 and 4
+	ROM_FILL( 0x000, 0x02, 0x00 )
+	ROM_FILL( 0x002, 0x01, 0x0a )
+	ROM_FILL( 0x003, 0x01, 0x92 )
+	ROM_FILL( 0x004, 0x01, 0xdf )
+	ROM_FILL( 0x02c, 0x01, 0xfd )
+	ROM_FILL( 0x058, 0x01, 0xbf )
+	ROM_FILL( 0x07c, 0x01, 0xfb )
+	ROM_FILL( 0x121, 0x01, 0xf7 )
+	ROMX_FILL( 0x122, 0x00c, 0xfd, ROM_SKIP(10) )
+	ROM_FILL( 0x12b, 0x01, 0xfb )
+	ROM_FILL( 0x144, 0x0a, 0x00 )
+	ROM_FILL( 0x14e, 0x04, 0x01 )
+	ROM_FILL( 0x155, 0x02, 0x0a )
+	// IC44: 64 x 32 tiles a layer, each one in its RAM area
+	ROM_FILL( 0x400, 0x02, 0x00 )
+	ROM_FILL( 0x402, 0x01, 0x0a )
+	ROM_FILL( 0x403, 0x01, 0x92 )
+	ROMX_FILL( 0x404, 0x039, 0xfd, ROM_SKIP(13) )
+	ROMX_FILL( 0x408, 0x02e, 0xfb, ROM_SKIP(14) )
+	ROMX_FILL( 0x427, 0x00b, 0xdf, ROM_SKIP(9) )
+	ROMX_FILL( 0x42b, 0x05b, 0xd7, ROM_SKIP(14) )
+	ROMX_FILL( 0x43f, 0x021, 0xf7, ROM_SKIP(15) )
+	ROM_FILL( 0x459, 0x01, 0x7f )
+	ROM_FILL( 0x45d, 0x01, 0xea )
+	ROMX_FILL( 0x462, 0x04c, 0xe7, ROM_SKIP(14) )
+	ROMX_FILL( 0x469, 0x004, 0xfd, ROM_SKIP(2) )
+	ROMX_FILL( 0x473, 0x01f, 0xdf, ROM_SKIP(9) )
+	ROMX_FILL( 0x478, 0x00c, 0xfd, ROM_SKIP(10) )
+	ROMX_FILL( 0x47b, 0x088, 0xdb, ROM_SKIP(14) )
+	ROMX_FILL( 0x494, 0x031, 0xfd, ROM_SKIP(15) )
+	ROMX_FILL( 0x49b, 0x015, 0x7f, ROM_SKIP(9) )
+	ROMX_FILL( 0x4a0, 0x00c, 0xf7, ROM_SKIP(10) )
+	ROMX_FILL( 0x4a3, 0x02e, 0xea, ROM_SKIP(14) )
+	ROMX_FILL( 0x4ba, 0x003, 0xfd, ROM_SKIP(1) )
+	ROMX_FILL( 0x4c9, 0x015, 0xdf, ROM_SKIP(9) )
+	ROMX_FILL( 0x4cb, 0x04c, 0xd6, ROM_SKIP(14) )
+	ROM_FILL( 0x4ce, 0x01, 0xf7 )
+	ROMX_FILL( 0x4df, 0x00a, 0xfd, ROM_SKIP(8) )
+	ROMX_FILL( 0x4ec, 0x015, 0x7f, ROM_SKIP(9) )
+	ROM_FILL( 0x4ee, 0x01, 0xe7 )
+	ROM_FILL( 0x511, 0x01, 0x6f )
+	ROMX_FILL( 0x515, 0x02b, 0xf7, ROM_SKIP(6) )
+	ROM_FILL( 0x520, 0x01, 0x7d )
+	ROM_FILL( 0x543, 0x01, 0xee )
+	ROM_FILL( 0x544, 0x0a, 0x00 )
+	ROMX_FILL( 0x54e, 0x008, 0x81, ROM_SKIP(6) )
+	ROMX_FILL( 0x54f, 0x008, 0x0a, ROM_SKIP(6) )
+	ROM_FILL( 0x550, 0x03, 0xd6 )
+	ROM_FILL( 0x553, 0x01, 0x6b )
+	ROM_FILL( 0x554, 0x01, 0x64 )
+	// IC55: flips in attribute bits 6 and 7
+	ROM_FILL( 0x800, 0x02, 0x00 )
+	ROM_FILL( 0x802, 0x01, 0x08 )
+	ROM_FILL( 0x803, 0x01, 0x92 )
+	ROM_FILL( 0x848, 0x01, 0xf5 )
+	ROMX_FILL( 0x85c, 0x021, 0xfb, ROM_SKIP(15) )
+	ROM_FILL( 0x85d, 0x01, 0xfd )
+	ROM_FILL( 0x868, 0x01, 0xd7 )
+	ROM_FILL( 0x87d, 0x01, 0xdf )
+	ROM_FILL( 0x88a, 0x01, 0xf7 )
+	ROMX_FILL( 0x88b, 0x035, 0xbf, ROM_SKIP(12) )
+	ROM_FILL( 0x89f, 0x01, 0x7d )
+	ROM_FILL( 0x8ab, 0x01, 0x5f )
+	ROM_FILL( 0x8be, 0x01, 0x7f )
+	ROM_FILL( 0x904, 0x0a, 0x00 )
+	ROM_FILL( 0x910, 0x07, 0x42 )
 
-	ROM_REGION( 0x40000, "middle", 0 ) // on the MOD 8/2 board
-	ROM_LOAD32_BYTE( "mod_8-2_m1_27c512.ic33", 0x00000, 0x10000, CRC(7a4960c9) SHA1(f069c8bc7af7298dd4b76b9e4be8993a0149c3cc) )
-	ROM_LOAD32_BYTE( "mod_8-2_m2_27c512.ic16", 0x00001, 0x10000, CRC(f4dc2281) SHA1(11c42cc3a0db4d61defe56f7381cd340cbe807c2) )
-	ROM_LOAD32_BYTE( "mod_8-2_m3_27c512.ic18", 0x00002, 0x10000, CRC(232223c4) SHA1(3a0568ef407101bfe569c272828d1a0e0a786401) )
-	ROM_LOAD32_BYTE( "mod_8-2_m4_27c512.ic11", 0x00003, 0x10000, CRC(d55d9325) SHA1(ce95b277344daf7c6431f251a40c560a914a2b1f) )
-
-	ROM_REGION( 0x40000, "back", 0 ) // on the MOD 8/2 board
-	ROM_LOAD32_BYTE( "mod_8-2_fon1_27c512.ic35", 0x00000, 0x10000, CRC(8e81ea49) SHA1(c863362c5fd08a1886c401cc047e0d21517cf1ff) )
-	ROM_LOAD32_BYTE( "mod_8-2_fon2_27c512.ic28", 0x00001, 0x10000, CRC(b5384fe1) SHA1(8b4a5a08edc11a4af078e09d2a7d70072a233f96) )
-	ROM_LOAD32_BYTE( "mod_8-2_fon3_27c512.ic20", 0x00002, 0x10000, CRC(aae53541) SHA1(a1c71bbf4f70e72af0e354dd1c8e3e18cc2994b6) )
-	ROM_LOAD32_BYTE( "mod_8-2_fon4_27c512.ic13", 0x00003, 0x10000, CRC(78ff1148) SHA1(a38a8bea2ada8edf3aa23944efc0c290480410e9) )
+	ROM_REGION( 0x1c0000, "mod8", ROMREGION_ERASEFF ) // on the MOD 8/2 board
+	ROM_LOAD32_BYTE( "mod_8-2_f1_27c512.ic37",   0x000000, 0x10000, CRC(c49f59a9) SHA1(429606db9867be58d81c0337ad7958631153f221) )
+	ROM_LOAD32_BYTE( "mod_8-2_f2_27c512.ic30",   0x000001, 0x10000, CRC(16140816) SHA1(b5b63ec697a60c38adfd223845c0d1c373191c4b) )
+	ROM_LOAD32_BYTE( "mod_8-2_f3_27c512.ic22",   0x000002, 0x10000, CRC(4ad6a8bd) SHA1(72338eb0be8c30b04f944583306a40583049bf5c) )
+	ROM_LOAD32_BYTE( "mod_8-2_f4_27c512.ic15",   0x000003, 0x10000, CRC(ff39b705) SHA1(fc15258057ea4d37625eac6351628cd43220db96) )
+	ROM_LOAD32_BYTE( "mod_8-2_fon1_27c512.ic35", 0x080000, 0x10000, CRC(8e81ea49) SHA1(c863362c5fd08a1886c401cc047e0d21517cf1ff) )
+	ROM_LOAD32_BYTE( "mod_8-2_fon2_27c512.ic28", 0x080001, 0x10000, CRC(b5384fe1) SHA1(8b4a5a08edc11a4af078e09d2a7d70072a233f96) )
+	ROM_LOAD32_BYTE( "mod_8-2_fon3_27c512.ic20", 0x080002, 0x10000, CRC(aae53541) SHA1(a1c71bbf4f70e72af0e354dd1c8e3e18cc2994b6) )
+	ROM_LOAD32_BYTE( "mod_8-2_fon4_27c512.ic13", 0x080003, 0x10000, CRC(78ff1148) SHA1(a38a8bea2ada8edf3aa23944efc0c290480410e9) )
+	ROM_LOAD32_BYTE( "mod_8-2_m1_27c512.ic33",   0x100000, 0x10000, CRC(7a4960c9) SHA1(f069c8bc7af7298dd4b76b9e4be8993a0149c3cc) )
+	ROM_LOAD32_BYTE( "mod_8-2_m2_27c512.ic26",   0x100001, 0x10000, CRC(f4dc2281) SHA1(11c42cc3a0db4d61defe56f7381cd340cbe807c2) )
+	ROM_LOAD32_BYTE( "mod_8-2_m3_27c512.ic18",   0x100002, 0x10000, CRC(232223c4) SHA1(3a0568ef407101bfe569c272828d1a0e0a786401) )
+	ROM_LOAD32_BYTE( "mod_8-2_m4_27c512.ic11",   0x100003, 0x10000, CRC(d55d9325) SHA1(ce95b277344daf7c6431f251a40c560a914a2b1f) )
 
 	ROM_REGION( 0x80000, "sprites", ROMREGION_INVERT ) // on the MOD 51/3 board
 	ROM_LOAD32_BYTE( "mod_51-3_bola_543_27c010.ic40", 0x00000, 0x20000, CRC(fb2e2199) SHA1(b1f2ba4f6e717b57b6f86feadfc0ba09efb8178c) )
@@ -301,15 +341,9 @@ ROM_START( ironballm )
 	ROM_REGION( 0x157, "mod9:timing", 0 ) // on the MOD 9/2 board
 	ROM_LOAD( "mod_9-2_system_2_9250_gal20v8.ic18", 0x000, 0x157, BAD_DUMP CRC(d123dec1) SHA1(e68b91467924d3f94aa0495feeeeeee273a8b443) ) // not dumped, assumed to be the same as Splash's 9250
 
-	ROM_REGION( 0x157, "plds", 0 )
+	ROM_REGION( 0x117, "plds", 0 )
 	ROM_LOAD( "mod_6_esp_06fl_gal16v8.bin",         0x000, 0x117, BAD_DUMP CRC(dd63a537) SHA1(1a494659860495122aee4169e96764c189c1778c) ) // Bruteforced, but tested and OK
 	ROM_LOAD( "mod_6_esp_16fl_gal16v8.bin",         0x000, 0x117, BAD_DUMP CRC(fe9294d1) SHA1(e64539a5e661acc21fe040a1a478a63ea9bf7ab8) ) // not dumped, assumed to be the same as World Rally's 16FL
-	ROM_LOAD( "mod_7-4_71fa_gal20v8.ic7",           0x000, 0x157, NO_DUMP )
-	ROM_LOAD( "mod_7-4_7250-fl_gal20v8.ic54",       0x000, 0x157, BAD_DUMP CRC(e9ec1e9e) SHA1(90d74aa6e15a3bba93c8264baffc72545be1474f) ) // not dumped, assumed to be the same as Splash's 7250 and World Rally's 72FL
-	ROM_LOAD( "mod_7-4_73fa_gal16v8.ic55",          0x000, 0x117, NO_DUMP )
-	ROM_LOAD( "mod_7-4_74fl_gal16v8.ic9",           0x000, 0x117, BAD_DUMP CRC(2634cce1) SHA1(e7ac65e24bae2973eb1ac914797e3b3140c267eb) ) // not dumped, assumed to be the same as World Rally's 74FL
-	ROM_LOAD( "mod_7-4_75fl_gal16v8.ic59",          0x000, 0x117, BAD_DUMP CRC(b3e2f5c5) SHA1(d03fbcb28818c8a29ed42369ce4a6734f2a87b4f) ) // not dumped, assumed to be the same as World Rally's 75FL
-	ROM_LOAD( "mod_7-4_76fa_gal20v8.ic44",          0x000, 0x157, NO_DUMP )
 	ROM_LOAD( "mod_51-3_503_gal16v8.ic46",          0x000, 0x117, BAD_DUMP CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) ) // not dumped, assumed to be the same as the other boards' 503
 	ROM_LOAD( "mod_9-2_system_2_9150_gal16v8.ic42", 0x000, 0x117, NO_DUMP )
 ROM_END
@@ -317,4 +351,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 199?, ironballm, 0, ironballm, ironballm, ironball_ms_state, init_ironballm, ROT0, "Gaelco", "Iron Balls (prototype on Modular System, version 1.1 beta)", MACHINE_SUPPORTS_SAVE )
+GAME( 199?, ironballm, 0, ironballm, ironballm, ironball_ms_state, empty_init, ROT0, "Gaelco", "Iron Balls (prototype on Modular System, version 1.1 beta)", MACHINE_SUPPORTS_SAVE )

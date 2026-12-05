@@ -26,7 +26,7 @@
     line lower.
 
     TODO:
-    - the scroll offsets of the MOD 7/3 board, fitted to the original game
+    - the scroll corrections of the tile layers, fitted to the original game
 */
 
 
@@ -37,6 +37,7 @@
 #include "../gaelco/gaelco_ms_mod51.h"
 #include "../gaelco/gaelco_ms_mod61.h"
 #include "../gaelco/gaelco_ms_mod7.h"
+#include "../gaelco/gaelco_ms_mod8.h"
 
 #include "cpu/m68000/m68000.h"
 
@@ -57,6 +58,7 @@ public:
 		m_mod51(*this, "mod51"),
 		m_mod6(*this, "mod6"),
 		m_mod7(*this, "mod7"),
+		m_mod8(*this, "mod8"),
 		m_gfxdecode(*this, "gfxdecode"),
 		m_screen(*this, "screen"),
 		m_spriteram(*this, "spriteram", 0x1000, ENDIANNESS_BIG)
@@ -64,10 +66,8 @@ public:
 
 	void shadowwm(machine_config &config) ATTR_COLD;
 
-	void init_gfx() ATTR_COLD;
-
 private:
-	enum : u8 { LAYER_TEXT, LAYER_FG, LAYER_BG };
+	enum : u8 { LAYER_FG, LAYER_BG, LAYER_TEXT };
 
 	required_device<cpu_device> m_maincpu;
 	required_device<gaelco_ms_mod1_adpcm_device> m_mod1;
@@ -75,13 +75,12 @@ private:
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<gaelco_ms_mod7_device> m_mod7;
+	required_device<gaelco_ms_mod8_device> m_mod8;
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<screen_device> m_screen;
 
 	memory_share_creator<u16> m_spriteram;
 
-	void tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
-	void tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category);
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	u32 sprite_priority(u8 attr, u8 color);
@@ -90,20 +89,6 @@ private:
 	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
-
-void shadoww_ms_state::tx_tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	code = code_word & 0x07ff;
-	color = (attr_word & 0xf0) >> 4;
-	flags = 0;
-}
-
-void shadoww_ms_state::tile_cb(u16 code_word, u16 attr_word, u32 &code, u32 &color, u8 &flags, u8 &category)
-{
-	code = code_word & 0x0fff;
-	color = (attr_word & 0xf0) >> 4;
-	flags = 0;
-}
 
 void shadoww_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
 {
@@ -126,7 +111,7 @@ uint32_t shadoww_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bi
 
 	m_mod7->draw(LAYER_BG, screen, bitmap, cliprect);
 	m_mod7->draw(LAYER_FG, screen, bitmap, cliprect, 0, 1);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(3), screen.priority());
+	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
 	m_mod7->draw(LAYER_TEXT, screen, bitmap, cliprect);
 
 	return 0;
@@ -225,17 +210,6 @@ static INPUT_PORTS_START( shadowwm )
 INPUT_PORTS_END
 
 
-static const gfx_layout tile_layout =
-{
-	16, 16,
-	RGN_FRAC(1, 1),
-	4,
-	{ STEP4(24, -8) },
-	{ STEP8(0, 1), STEP8(256, 1) },
-	{ STEP8(0, 32), STEP8(512, 32) },
-	32 * 32
-};
-
 static const gfx_layout sprites_layout =
 {
 	16, 16,
@@ -249,9 +223,6 @@ static const gfx_layout sprites_layout =
 
 
 static GFXDECODE_START( gfx_shadowmm )
-	GFXDECODE_ENTRY( "txtiles", 0, gfx_8x8x4_planar, 0, 16 )
-	GFXDECODE_ENTRY( "tiles", 0, tile_layout, 0x300, 16 )
-	GFXDECODE_ENTRY( "tiles", 0x80000, tile_layout, 0x200, 16 )
 	GFXDECODE_ENTRY( "sprites", 0, sprites_layout, 0x100, 16 )
 GFXDECODE_END
 
@@ -281,24 +252,20 @@ void shadoww_ms_state::shadowwm(machine_config &config)
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
 	m_mod21->set_screen(m_screen);
 
-	// the attributes of the text layer before its codes, those of the foreground and background layers (A12 high) in
-	// the second RAM area and their codes in the third; the program writes registers 6 and 7 with no scroll
+	// the program writes registers 6 and 7 with no scroll
 	GAELCO_MS_MOD7(config, m_mod7);
-	m_mod7->set_gfxdecode(m_gfxdecode);
-	m_mod7->set_layer(LAYER_TEXT, 0, 8, 32, 32);
-	m_mod7->set_layer_ram(LAYER_TEXT, 0, 0x400, 0, 0, 1);
-	m_mod7->set_layer_scroll(LAYER_TEXT, 6, 7, 0x35, -1);
-	m_mod7->set_layer_transparent_pen(LAYER_TEXT, 15);
-	m_mod7->set_tile_callback(LAYER_TEXT, FUNC(shadoww_ms_state::tx_tile_cb));
-	m_mod7->set_layer(LAYER_FG, 2, 16, 64, 32);
-	m_mod7->set_layer_ram(LAYER_FG, 2, 0, 1, 0, 1);
-	m_mod7->set_layer_scroll(LAYER_FG, 0, 1, 0x33, -1);
+	m_mod7->set_mod8(m_mod8);
+	m_mod7->set_timing(m_mod21);
+	m_mod7->set_ram_line(0);
+	m_mod7->set_scroll_correction(LAYER_FG, 3);
+	m_mod7->set_layer_color_base(LAYER_FG, 0x200);
 	m_mod7->set_layer_transparent_pen(LAYER_FG, 15);
-	m_mod7->set_tile_callback(LAYER_FG, FUNC(shadoww_ms_state::tile_cb));
-	m_mod7->set_layer(LAYER_BG, 1, 16, 64, 32);
-	m_mod7->set_layer_ram(LAYER_BG, 2, 0x800, 1, 0x800, 1);
-	m_mod7->set_layer_scroll(LAYER_BG, 2, 3, 0x31, -1);
-	m_mod7->set_tile_callback(LAYER_BG, FUNC(shadoww_ms_state::tile_cb));
+	m_mod7->set_scroll_correction(LAYER_BG, 3);
+	m_mod7->set_layer_color_base(LAYER_BG, 0x300);
+	m_mod7->set_scroll_correction(LAYER_TEXT, 3);
+	m_mod7->set_layer_transparent_pen(LAYER_TEXT, 15);
+
+	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
@@ -348,33 +315,39 @@ ROM_START( shadowwm )
 	ROM_FILL( 0x1b, 0x01, 0xff )
 	ROM_FILL( 0x1c, 0x04, 0xfb )
 
-	ROM_REGION( 0x10000, "txtiles", 0 ) // on MOD 8 board
-	ROM_LOAD( "mod_8_801_3sw.ic15", 0x0000, 0x4000, CRC(8af36af3) SHA1(5fd1e65b9e481cd6135710629d7d74a5edd94378) ) // 1ST AND 2ND HALF IDENTICAL
-	ROM_IGNORE(                             0x4000 )
-	ROM_LOAD( "mod_8_802_3sw.ic22", 0x4000, 0x4000, CRC(1c3aadc2) SHA1(e14c46cf41713632d8514a0baa6bbf4581a90e7a) ) // 1ST AND 2ND HALF IDENTICAL
-	ROM_IGNORE(                             0x4000 )
-	ROM_LOAD( "mod_8_803_3sw.ic30", 0x8000, 0x4000, CRC(829f8213) SHA1(4adbddf1a31d9ba766ded3a701d57e12fca56de7) ) // 1ST AND 2ND HALF IDENTICAL
-	ROM_IGNORE(                             0x4000 )
-	ROM_LOAD( "mod_8_804_3sw.ic37", 0xc000, 0x4000, CRC(4543e707) SHA1(b6e3a8ed9e8b4014007a0b254400baae7aa050bf) ) // 1ST AND 2ND HALF IDENTICAL
-	ROM_IGNORE(                             0x4000 )
+	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on MOD 7/3 board
+	ROM_LOAD( "mod_7-3_7134_gal20v8.ic7",  0x000, 0x157, CRC(2f44a624) SHA1(c1c2a5f4a8e5bf230acd4f5550712e34e843d5ef) )
+	ROM_LOAD( "mod_7-3_7434_gal16v8.ic9",  0x200, 0x117, CRC(02520cd3) SHA1(309f2dab8c4a8503cbdd86530b4b839cfcb96904) )
+	ROM_LOAD( "mod_7-3_7634_gal20v8.ic44", 0x400, 0x157, CRC(155136d4) SHA1(68af03527e8a11011569f35cfb9e601136d5d1ee) )
+	ROM_LOAD( "mod_7-3_7234_gal20v8.ic54", 0x600, 0x157, CRC(ddc39934) SHA1(ea23244a2ee57665f2e25c155af0c1496c64c167) )
+	ROM_LOAD( "mod_7-3_7334_gal16v8.ic55", 0x800, 0x117, BAD_DUMP CRC(14ac5a3d) SHA1(92763d15f15f1f2ccc47342c17dc9c105c9212f4) ) // not dumped, assumed to be the same as Toki's 7340
+	ROM_LOAD( "mod_7-3_7534_gal16v8.ic59", 0xa00, 0x117, CRC(dd6383fe) SHA1(78ce49638e3cef09b767860d86431393e663241e) )
 
-	ROM_REGION( 0x100000, "tiles", 0 ) // on MOD 8 board
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic11",     0x00000, 0x10000, CRC(e3987e0f) SHA1(8805443e56575fc455d21703bd2f9ebef434e262) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic18",     0x00001, 0x10000, CRC(5e8afc68) SHA1(ecef113a947b9bda6abbef5f75557cd201e355b3) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic26",     0x00002, 0x10000, CRC(2713e9f1) SHA1(87614a79596216d2b710925167f3130d4c2e07c9) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic33",     0x00003, 0x10000, CRC(ca59280f) SHA1(d5a1d85f75ea667812708758915f43f01c8c9830) )
-	ROM_LOAD32_BYTE( "mod_8_821_3sw.ic10", 0x40000, 0x10000, CRC(72e5c1c2) SHA1(0e744407c52a61ed657557978cdfe455fe5e931e) )
-	ROM_LOAD32_BYTE( "mod_8_822_3sw.ic17", 0x40001, 0x10000, CRC(55affaf8) SHA1(c121a904ba44dc53c8a10b8d56c4c25ab879d8be) )
-	ROM_LOAD32_BYTE( "mod_8_823_3sw.ic25", 0x40002, 0x10000, CRC(bd76fd53) SHA1(bc2ad054b63573f16c99f82c680f0f6de2ee4683) )
-	ROM_LOAD32_BYTE( "mod_8_824_3sw.ic32", 0x40003, 0x10000, CRC(f3bfcfd6) SHA1(7d73a2ae00825979b3d09502f52d78f61f3ea1a9) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic13",     0x80000, 0x10000, CRC(ae043a2e) SHA1(3513b21d4ee7f869c9ebda68707845d030b0ecad) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic20",     0x80001, 0x10000, CRC(e197fd97) SHA1(1e92139ae6a1c15de629039757c21e32cacc42d6) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic28",     0x80002, 0x10000, CRC(0871971c) SHA1(ede9bb5d6d968fc532217b4eb1cd4c0d7ea9a4a1) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic35",     0x80003, 0x10000, CRC(6850aea3) SHA1(670820ba2df040ded8739907bfdde4ac97373200) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic12",     0xc0000, 0x10000, CRC(dd162ce7) SHA1(70ec5a722ea31434be2a4b3104f9c54a48b8ec05) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic19",     0xc0001, 0x10000, CRC(edd65385) SHA1(3b5c0115ae1972bfe696a22edd2da9e6fb9739f4) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic27",     0xc0002, 0x10000, CRC(ca691635) SHA1(177f94a17cfaf67c764c2a2dff48475039207fae) )
-	ROM_LOAD32_BYTE( "mod_8_3sw.ic34",     0xc0003, 0x10000, CRC(2ae70f42) SHA1(aad89dbd0309a5e3a786aa028995b56859d5b5ff) )
+	ROM_REGION( 0x1c0000, "mod8", ROMREGION_ERASEFF ) // on MOD 8 board
+	ROM_LOAD32_BYTE( "mod_8_804_3sw.ic37", 0x000000, 0x08000, CRC(4543e707) SHA1(b6e3a8ed9e8b4014007a0b254400baae7aa050bf) ) // 1ST AND 2ND HALF IDENTICAL
+	ROM_RELOAD(                            0x020000, 0x08000 )
+	ROM_LOAD32_BYTE( "mod_8_803_3sw.ic30", 0x000001, 0x08000, CRC(829f8213) SHA1(4adbddf1a31d9ba766ded3a701d57e12fca56de7) ) // 1ST AND 2ND HALF IDENTICAL
+	ROM_RELOAD(                            0x020001, 0x08000 )
+	ROM_LOAD32_BYTE( "mod_8_802_3sw.ic22", 0x000002, 0x08000, CRC(1c3aadc2) SHA1(e14c46cf41713632d8514a0baa6bbf4581a90e7a) ) // 1ST AND 2ND HALF IDENTICAL
+	ROM_RELOAD(                            0x020002, 0x08000 )
+	ROM_LOAD32_BYTE( "mod_8_801_3sw.ic15", 0x000003, 0x08000, CRC(8af36af3) SHA1(5fd1e65b9e481cd6135710629d7d74a5edd94378) ) // 1ST AND 2ND HALF IDENTICAL
+	ROM_RELOAD(                            0x020003, 0x08000 )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic35",     0x080000, 0x10000, CRC(6850aea3) SHA1(670820ba2df040ded8739907bfdde4ac97373200) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic28",     0x080001, 0x10000, CRC(0871971c) SHA1(ede9bb5d6d968fc532217b4eb1cd4c0d7ea9a4a1) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic20",     0x080002, 0x10000, CRC(e197fd97) SHA1(1e92139ae6a1c15de629039757c21e32cacc42d6) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic13",     0x080003, 0x10000, CRC(ae043a2e) SHA1(3513b21d4ee7f869c9ebda68707845d030b0ecad) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic34",     0x0c0000, 0x10000, CRC(2ae70f42) SHA1(aad89dbd0309a5e3a786aa028995b56859d5b5ff) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic27",     0x0c0001, 0x10000, CRC(ca691635) SHA1(177f94a17cfaf67c764c2a2dff48475039207fae) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic19",     0x0c0002, 0x10000, CRC(edd65385) SHA1(3b5c0115ae1972bfe696a22edd2da9e6fb9739f4) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic12",     0x0c0003, 0x10000, CRC(dd162ce7) SHA1(70ec5a722ea31434be2a4b3104f9c54a48b8ec05) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic33",     0x100000, 0x10000, CRC(ca59280f) SHA1(d5a1d85f75ea667812708758915f43f01c8c9830) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic26",     0x100001, 0x10000, CRC(2713e9f1) SHA1(87614a79596216d2b710925167f3130d4c2e07c9) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic18",     0x100002, 0x10000, CRC(5e8afc68) SHA1(ecef113a947b9bda6abbef5f75557cd201e355b3) )
+	ROM_LOAD32_BYTE( "mod_8_3sw.ic11",     0x100003, 0x10000, CRC(e3987e0f) SHA1(8805443e56575fc455d21703bd2f9ebef434e262) )
+	ROM_LOAD32_BYTE( "mod_8_824_3sw.ic32", 0x140000, 0x10000, CRC(f3bfcfd6) SHA1(7d73a2ae00825979b3d09502f52d78f61f3ea1a9) )
+	ROM_LOAD32_BYTE( "mod_8_823_3sw.ic25", 0x140001, 0x10000, CRC(bd76fd53) SHA1(bc2ad054b63573f16c99f82c680f0f6de2ee4683) )
+	ROM_LOAD32_BYTE( "mod_8_822_3sw.ic17", 0x140002, 0x10000, CRC(55affaf8) SHA1(c121a904ba44dc53c8a10b8d56c4c25ab879d8be) )
+	ROM_LOAD32_BYTE( "mod_8_821_3sw.ic10", 0x140003, 0x10000, CRC(72e5c1c2) SHA1(0e744407c52a61ed657557978cdfe455fe5e931e) )
 
 	ROM_REGION( 0x100000, "sprites", ROMREGION_INVERT ) // MODULAR SYSTEM 2 MOD 5/1
 	ROM_LOAD32_BYTE( "mod_5-1_3sw_5d01.ic24", 0x00000, 0x10000, CRC(3c117e62) SHA1(dee45d6bbe053996e0b3faaba0293a273faf1ffa) )
@@ -398,36 +371,14 @@ ROM_START( shadowwm )
 	ROM_LOAD( "mod_21-1_p0201_82s129.ic4",  0x000, 0x100, CRC(2697da58) SHA1(e62516b886ff6e204b718e5f0c6ce2712e4b7fc5) )
 	ROM_LOAD( "mod_21-1_p0202_82s129.ic12", 0x100, 0x100, CRC(e434128a) SHA1(ef0f6d8daef8b25211095577a182cdf120a272c1) )
 
-	ROM_REGION( 0x257, "plds", ROMREGION_ERASEFF )
+	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_6-1_604_gal16v8.ic13",  0x000, 0x117, NO_DUMP )
 	ROM_LOAD( "mod_5-1_5134_gal16v8.ic9",  0x000, 0x117, CRC(e0f3022f) SHA1(6fa3b16768c73c5eabed845791ca951bde6b8947) )
 	ROM_LOAD( "mod_5-1_5234_gal16v8.ic8",  0x000, 0x117, CRC(9d29fe2e) SHA1(5bab55cd6ac1f2e01fbdfb69bcdf0e018e679493) )
-	ROM_LOAD( "mod_7-3_7134_gal20v8.ic7",  0x000, 0x157, CRC(2f44a624) SHA1(c1c2a5f4a8e5bf230acd4f5550712e34e843d5ef) )
-	ROM_LOAD( "mod_7-3_7234_gal20v8.ic54", 0x000, 0x157, CRC(ddc39934) SHA1(ea23244a2ee57665f2e25c155af0c1496c64c167) )
-	ROM_LOAD( "mod_7-3_7434_gal16v8.ic9",  0x000, 0x117, CRC(02520cd3) SHA1(309f2dab8c4a8503cbdd86530b4b839cfcb96904) )
-	ROM_LOAD( "mod_7-3_7534_gal16v8.ic59", 0x000, 0x117, CRC(dd6383fe) SHA1(78ce49638e3cef09b767860d86431393e663241e) )
-	ROM_LOAD( "mod_7-3_7634_gal20v8.ic44", 0x000, 0x157, CRC(155136d4) SHA1(68af03527e8a11011569f35cfb9e601136d5d1ee) )
 	ROM_LOAD( "mod_51-3_503_gal16v8.ic46", 0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
 ROM_END
-
-
-void shadoww_ms_state::init_gfx()
-{
-	uint8_t *src = memregion("tiles")->base();
-	int const len = 0x100000;
-
-	//  rearrange gfx
-	{
-		std::vector<uint8_t> buffer(len);
-		for (int i = 0;i < len; i++)
-		{
-			buffer[i] = src[bitswap<24>(i, 23, 22, 21, 20, 19, 18, 17, 16, 15, 5, 6, 14, 13, 12, 11, 10, 9, 8, 7, 4, 3, 2, 1, 0)];
-		}
-		std::copy(buffer.begin(), buffer.end(), &src[0]);
-	}
-}
 
 } // anonymous namespace
 
 
-GAME( 1988, shadowwm, shadoww, shadowwm, shadowwm, shadoww_ms_state, init_gfx, ROT0, "bootleg (Gaelco / Ervisa)", "Shadow Warriors (Modular System)", 0 )
+GAME( 1988, shadowwm, shadoww, shadowwm, shadowwm, shadoww_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Shadow Warriors (Modular System)", 0 )

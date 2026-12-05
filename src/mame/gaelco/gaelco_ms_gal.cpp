@@ -5,15 +5,16 @@
     Gaelco Modular System GAL evaluation
 
     The MOD 9/2 and COMP MOD-A boards take their video timing from a
-    GAL20V8 in registered mode, and the MOD 9/2 its sound CPU decoding from
-    a GAL16V8 in complex mode. This evaluates their fuse maps: each input
-    has a column pair in the array, an intact fuse connects a column to its
-    product term, and each macrocell sums eight terms. In complex mode and
-    in the combinatorial macrocells of registered mode the first term
-    enables the output; a disabled output leaves its pin to the board. The
-    array sees the flip-flops of the registered macrocells, which the pins
-    show inverted. A product term with all its fuses blown is left out of
-    the sums, as jedutil does.
+    GAL20V8 in registered mode, the MOD 6/1 and MOD 9/2 their decoding from
+    a GAL16V8 in complex mode and the MOD 7 its tile formats from GAL16V8s
+    and GAL20V8s in registered mode. This evaluates their fuse maps: each
+    input has a column pair in the array, an intact fuse connects a column
+    to its product term, and each macrocell sums eight terms. A term with
+    all its fuses blown is always true; jedutil doesn't print it. In complex
+    mode and in the combinatorial macrocells of registered mode the first
+    term enables the output; a disabled output leaves its pin to the board.
+    The array sees the levels of the pins, also those of the registered
+    outputs.
 
 ***************************************************************************/
 
@@ -36,6 +37,11 @@ constexpr gal_column GAL16V8_COMPLEX_COLUMNS[] = {
 		{  8, 25, 24 }, {  9, 29, 28 }, { 11, 31, 30 }, { 13, 27, 26 }, { 14, 23, 22 }, { 15, 19, 18 }, { 16, 15, 14 },
 		{ 17, 11, 10 }, { 18,  7,  6 } };
 
+constexpr gal_column GAL16V8_REGISTERED_COLUMNS[] = {
+		{  2,  1,  0 }, {  3,  5,  4 }, {  4,  9,  8 }, {  5, 13, 12 }, {  6, 17, 16 }, {  7, 21, 20 }, {  8, 25, 24 },
+		{  9, 29, 28 }, { 12, 31, 30 }, { 13, 27, 26 }, { 14, 23, 22 }, { 15, 19, 18 }, { 16, 15, 14 }, { 17, 11, 10 },
+		{ 18,  7,  6 }, { 19,  3,  2 } };
+
 constexpr gal_column GAL20V8_REGISTERED_COLUMNS[] = {
 		{  2,  1,  0 }, {  3,  5,  4 }, {  4,  9,  8 }, {  5, 13, 12 }, {  6, 17, 16 }, {  7, 21, 20 }, {  8, 25, 24 },
 		{  9, 29, 28 }, { 10, 33, 32 }, { 11, 37, 36 }, { 14, 39, 38 }, { 15, 35, 34 }, { 16, 31, 30 }, { 17, 27, 26 },
@@ -57,10 +63,14 @@ struct gal_layout
 	u32 first_pin;
 };
 
-constexpr gal_layout GAL16V8_COMPLEX{ "GAL16V8 in complex mode", 2194, 32, GAL16V8_COMPLEX_COLUMNS,
-		std::size(GAL16V8_COMPLEX_COLUMNS), 2048, 2120, 2128, 2192, true, 19 };
-constexpr gal_layout GAL20V8_REGISTERED{ "GAL20V8 in registered mode", 2706, 40, GAL20V8_REGISTERED_COLUMNS,
-		std::size(GAL20V8_REGISTERED_COLUMNS), 2560, 2632, 2640, 2704, false, 22 };
+// in the order of gaelco_ms_gal::type
+constexpr gal_layout LAYOUTS[] = {
+		{ "GAL16V8 in complex mode", 2194, 32, GAL16V8_COMPLEX_COLUMNS, std::size(GAL16V8_COMPLEX_COLUMNS),
+				2048, 2120, 2128, 2192, true, 19 },
+		{ "GAL16V8 in registered mode", 2194, 32, GAL16V8_REGISTERED_COLUMNS, std::size(GAL16V8_REGISTERED_COLUMNS),
+				2048, 2120, 2128, 2192, false, 19 },
+		{ "GAL20V8 in registered mode", 2706, 40, GAL20V8_REGISTERED_COLUMNS, std::size(GAL20V8_REGISTERED_COLUMNS),
+				2560, 2632, 2640, 2704, false, 22 } };
 
 } // anonymous namespace
 
@@ -69,14 +79,13 @@ gaelco_ms_gal::gaelco_ms_gal(type kind, u8 const *data, u32 length, u32 outputs,
 	m_high{ },
 	m_low{ },
 	m_enabled{ },
-	m_blown{ },
 	m_first_pin(0),
 	m_outputs(0),
 	m_registered(0),
 	m_active_high(0),
-	m_q(0)
+	m_flipflops(0xff)
 {
-	gal_layout const &layout = (kind == type::GAL16V8_COMPLEX) ? GAL16V8_COMPLEX : GAL20V8_REGISTERED;
+	gal_layout const &layout = LAYOUTS[unsigned(kind)];
 
 	// AC0, after SYN, is set in both modes
 	jed_data jed;
@@ -97,7 +106,6 @@ gaelco_ms_gal::gaelco_ms_gal(type kind, u8 const *data, u32 length, u32 outputs,
 			if (!jed_get_fuse(&jed, row * layout.term_fuses + column.complement))
 				m_low[row] |= 1U << column.pin;
 		}
-		m_blown[row] = !m_high[row] && !m_low[row];
 	}
 	for (u32 cell = 0; cell < 8; cell++)
 	{
@@ -114,21 +122,22 @@ bool gaelco_ms_gal::sum(u32 cell, u32 first, u32 levels) const
 {
 	for (u32 row = cell * 8 + first; row < (cell + 1) * 8; row++)
 	{
-		if (!m_blown[row] && term(row, levels))
+		if (term(row, levels))
 			return true;
 	}
 	return false;
 }
 
-u32 gaelco_ms_gal::array_levels(u32 inputs) const
+u32 gaelco_ms_gal::pins(u32 inputs) const
 {
-	// the combinatorial outputs can feed each other
 	u32 levels = inputs;
 	for (u32 cell = 0; cell < 8; cell++)
 	{
 		if (BIT(m_outputs & m_registered, cell))
-			levels = (levels & ~(1U << (m_first_pin - cell))) | (u32(BIT(m_q, cell)) << (m_first_pin - cell));
+			levels = (levels & ~(1U << (m_first_pin - cell))) | (u32(BIT(m_flipflops, cell)) << (m_first_pin - cell));
 	}
+
+	// the combinatorial outputs can feed each other
 	for (u32 pass = 0; pass < 8; pass++)
 	{
 		u32 const previous = levels;
@@ -147,25 +156,14 @@ u32 gaelco_ms_gal::array_levels(u32 inputs) const
 	return levels;
 }
 
-u32 gaelco_ms_gal::pins(u32 inputs) const
-{
-	u32 levels = array_levels(inputs);
-	for (u32 cell = 0; cell < 8; cell++)
-	{
-		if (BIT(m_outputs & m_registered, cell))
-			levels ^= 1U << (m_first_pin - cell);
-	}
-	return levels;
-}
-
 void gaelco_ms_gal::clock(u32 inputs)
 {
-	u32 const levels = array_levels(inputs);
-	u8 q = 0;
+	u32 const levels = pins(inputs);
+	u8 flipflops = 0;
 	for (u32 cell = 0; cell < 8; cell++)
 	{
-		if (BIT(m_registered, cell) && (sum(cell, 0, levels) != BIT(m_active_high, cell)))
-			q |= 1U << cell;
+		if (BIT(m_registered, cell) && (sum(cell, 0, levels) == BIT(m_active_high, cell)))
+			flipflops |= 1U << cell;
 	}
-	m_q = q;
+	m_flipflops = flipflops;
 }

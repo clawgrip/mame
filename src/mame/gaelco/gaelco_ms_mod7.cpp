@@ -5,36 +5,46 @@
     Gaelco Modular System MOD 7 tilemap board
 
     Three tile layers, whose EPROMs are on a MOD 8 board. The CPU board
-    selects three RAM areas of 8K words and eight registers on the board.
-    Six PLDs, programmed for each game, fetch the tiles from the RAM and the
-    pixels from the EPROMs (GAL20V8s IC7, IC54 and IC44), latch the tile
-    attributes (GAL16V8 IC55) and mix the layers (GAL16V8s IC9 and IC59).
-    Their pinouts aren't known, so the layers are configured for each game:
+    selects three areas of the RAM (two 62256) and eight registers.
 
-    MOD 7/4 and World Rally's MOD 7/3 (Gaelco SYSTEM 2 games): one area for
-    each layer, a code word and an attribute word for each tile, with the
-    colour in attribute bits 0-4 and flip X and Y in bits 6 and 7.
+    The layout of the RAM and the format of the tiles come from PLDs,
+    programmed for each game. They take the position of a tile and the bytes
+    of its code and attribute words on an 8-bit bus, in several steps, and
+    the layer on two pins:
 
-    Shadow Warriors' MOD 7/3: the text layer in the first area, attributes
-    first, the attributes of the two 16x16 layers in the second area and
-    their codes in the third.
+    IC44 (GAL20V8)  RAM address of the tile: its row and then its column, for
+                    each half of the address (pin 11)
+    IC59 (GAL16V8)  code or attribute word of the tile, and RAM address lines
+                    of the CPU board: areas and word lines A0 and A7-A10. The
+                    other ones go straight to the RAM
+    IC7 (GAL20V8)   row of EPROMs and address lines A11, A12 (8x8 tiles) and
+                    A15-A17
+    IC55 (GAL16V8)  EPROM address lines A13 and A14, flip X and flip Y
+    IC54 (GAL20V8)  colour and priority
+    IC9 (GAL16V8)   mixes the layers
 
-    Toki's board and Automat's MOD 7/8: one word for each tile.
+    The low byte of the code word goes straight to EPROM address lines
+    A3-A10. The layers that have no use for the fifth colour line and the
+    priority line keep them high.
 
-    Legend of Hero Tonma's MOD 7/4: one area for each scrolling layer, with
-    the flips in code bits 14 and 15. The third layer takes the status bar
-    from the first area.
+    Registers 0-1, 2-3 and 6-7 hold the X and Y scroll of the layers, which
+    the counters run against. On Toki bit 0 of register 4 swaps the 16x16
+    layers. Fitted to the games, with no schematics: the map line is the number
+    of lines from the end of the vertical sync pulse, minus the register and 1,
+    and the map pixel the number of pixels from the start of the horizontal
+    blank, minus the register and 16, 18 or 14, depending on the layer. This
+    aligns the layers with the sprites as a real Iron Balls board does, and as
+    the original games do on Big Karnak, Splash and World Rally. In the cages
+    with a MOD 21/1 board it's up to 3 pixels off.
 
-    Registers 0-3 and 6-7 hold the X and Y scroll of the layers, which the
-    counters run against: the map pixel at the first visible one is a
-    constant minus the register. Which pair each layer takes depends on the
-    game; Shadow Warriors, Toki, Automat and Legend of Hero Tonma keep the
-    text layer or status bar on registers 6 and 7, which their programs write
-    with no scroll. On Toki bit 0 of register 4 swaps the 16x16 layers.
+    The region holds the PLDs every 0x200 bytes, in the order of their
+    positions: IC7, IC9, IC44, IC54, IC55 and IC59.
 
     TODO:
-    - the scroll constants are fitted to each game, not taken from the video
-      timing
+    - the layer mixer: the pens that each layer shows over the other ones
+      and the sprites, and its palette
+    - the horizontal positions in the cages with a MOD 21/1 board, which the
+      drivers correct
     - what the other registers do
 
 ***************************************************************************/
@@ -42,7 +52,26 @@
 #include "emu.h"
 #include "gaelco_ms_mod7.h"
 
-#include <utility>
+#include "gaelco_ms_gal.h"
+
+
+namespace {
+
+// PLD outputs of a tile: the EPROM address of the MOD 8 board, flips, colour and priority
+constexpr u32 LINES_ADDRESS = 0x1ff800;
+constexpr u32 LINES_HALVES = 0x001800; // A11 and A12
+constexpr u32 LINES_FLIP_BIT = 21;
+constexpr u32 LINES_COLOR_BIT = 23;
+constexpr u32 LINES_PRIORITY_BIT = 28;
+constexpr u32 LINES_UNUSED_HIGH = 0x18000000; // fifth colour line and priority
+
+// RAM area or layer 0, 1 or 2 as the PLDs take it
+constexpr u32 select_code(unsigned which) { return (which + 1) % 3; }
+
+// layer code inputs of the GAL20V8s
+constexpr u32 layer_pins(u32 code) { return (BIT(code, 1) << 23) | (BIT(code, 0) << 14); }
+
+} // anonymous namespace
 
 
 DEFINE_DEVICE_TYPE(GAELCO_MS_MOD7, gaelco_ms_mod7_device, "gaelco_ms_mod7", "Gaelco Modular System MOD 7 tilemap board")
@@ -50,43 +79,56 @@ DEFINE_DEVICE_TYPE(GAELCO_MS_MOD7, gaelco_ms_mod7_device, "gaelco_ms_mod7", "Gae
 
 gaelco_ms_mod7_device::gaelco_ms_mod7_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, GAELCO_MS_MOD7, tag, owner, clock),
-	m_gfxdecode(*this, finder_base::DUMMY_TAG),
-	m_ram(*this, "ram%u", 0U, AREA_WORDS * 2, ENDIANNESS_BIG),
-	m_layer{ layer_config(*this), layer_config(*this), layer_config(*this) },
+	m_mod8(*this, finder_base::DUMMY_TAG),
+	m_timing(*this, finder_base::DUMMY_TAG),
+	m_plds(*this, DEVICE_SELF),
+	m_ram(*this, "ram", RAM_WORDS * 2, ENDIANNESS_BIG),
+	m_layer{ },
+	m_cpu_lines{ },
+	m_code_line(0),
+	m_attr_line(0),
+	m_ram_line(-1),
+	m_scroll_y(0),
 	m_regs{ }
 {
 }
 
-void gaelco_ms_mod7_device::set_layer(unsigned layer, u8 gfx, u8 tile_size, u16 columns, u16 rows)
-{
-	layer_config &l = m_layer[layer];
-	l.gfx = gfx;
-	l.tile_size = tile_size;
-	l.columns = columns;
-	l.rows = rows;
-}
-
-void gaelco_ms_mod7_device::set_layer_ram(unsigned layer, u8 code_area, offs_t code_offset, u8 attr_area, offs_t attr_offset, u8 step)
-{
-	layer_config &l = m_layer[layer];
-	l.code_area = code_area;
-	l.code_offset = code_offset;
-	l.attr_area = attr_area;
-	l.attr_offset = attr_offset;
-	l.step = step;
-}
-
-void gaelco_ms_mod7_device::set_layer_scroll(unsigned layer, int xreg, int yreg, int x, int y)
-{
-	layer_config &l = m_layer[layer];
-	l.xreg = xreg;
-	l.yreg = yreg;
-	l.x = x;
-	l.y = y;
-}
-
 void gaelco_ms_mod7_device::device_start()
 {
+	if (!m_timing->device().started())
+		throw device_missing_dependencies();
+
+	start_ram();
+	start_formats();
+
+	// the map pixel and line at the first visible ones when the registers hold 0
+	constexpr s8 LAYER_X[] = { -16, -18, -14 };
+	for (unsigned i = 0; i < m_layer.size(); i++)
+		m_layer[i].scroll_x += m_timing->hblank_to_visible() - m_timing->origin_x() + LAYER_X[i];
+	m_scroll_y = m_timing->vsync_to_visible() - m_timing->origin_y() - 1;
+
+	save_item(NAME(m_regs));
+}
+
+void gaelco_ms_mod7_device::start_ram()
+{
+	gaelco_ms_gal ic44(gaelco_ms_gal::type::GAL20V8_REGISTERED, &m_plds[0x400], 0x157, make_bitmask<u32>(8) << 15, tag());
+	gaelco_ms_gal const ic59(gaelco_ms_gal::type::GAL16V8_COMPLEX, &m_plds[0xa00], 0x117, make_bitmask<u32>(8) << 12, tag());
+
+	// the CPU board (pin 9 high): the area on pins 1 and 2, and A10, A7-A9 and A0 on pins 3-7
+	for (unsigned area = 0; area < m_cpu_lines.size(); area++)
+	{
+		for (u32 i = 0; i < m_cpu_lines[area].size(); i++)
+		{
+			u32 const pins = ic59.pins((1 << 9) | (i << 3) | (select_code(area) << 1));
+			m_cpu_lines[area][i] = bitswap<7>(pins, 13, 19, 18, 17, 14, 15, 16) << 8;
+		}
+	}
+
+	// the display: pin 11 selects the code word
+	m_code_line = BIT(ic59.pins(1 << 11), 13) << 14;
+	m_attr_line = BIT(ic59.pins(0), 13) << 14;
+
 	tilemap_get_info_delegate const get_info[] = {
 			tilemap_get_info_delegate(*this, FUNC(gaelco_ms_mod7_device::get_tile_info<0>)),
 			tilemap_get_info_delegate(*this, FUNC(gaelco_ms_mod7_device::get_tile_info<1>)),
@@ -94,75 +136,121 @@ void gaelco_ms_mod7_device::device_start()
 
 	for (unsigned i = 0; i < m_layer.size(); i++)
 	{
-		layer_config &l = m_layer[i];
-		l.tile_cb.resolve();
-		if (l.gfx < 0)
-			continue;
+		// the RAM address for a position in 8 x 8 pixel units
+		auto const address =
+				[&ic44, layer = layer_pins(select_code(i))] (u32 x, u32 y) -> u16
+				{
+					ic44.clock(layer | (y << 2));
+					ic44.clock(layer | (1 << 10) | (x << 2));
+					u32 const first = ic44.pins(0);
+					ic44.clock(layer | (1 << 11) | (y << 2));
+					ic44.clock(layer | (1 << 11) | (1 << 10) | (x << 2));
+					u32 const second = ic44.pins(0);
+					return bitswap<8>(first, 15, 16, 17, 18, 19, 20, 21, 22) | (bitswap<6>(second, 15, 16, 17, 18, 19, 20) << 8);
+				};
 
-		tilemap_get_info_delegate const &info = get_info[i];
-		if (l.mapper_cb.isnull())
+		// 16x16 tiles don't use the lowest position lines, and smaller maps the highest ones
+		u16 const origin = address(0, 0);
+		unsigned const size = (address(1, 0) == origin) ? 1 : 0;
+		u32 columns = 0x100 >> size;
+		while ((columns > 1) && (address((columns >> 1) << size, 0) == origin))
+			columns >>= 1;
+		u32 rows = 0x100 >> size;
+		while ((rows > 1) && (address(0, (rows >> 1) << size) == origin))
+			rows >>= 1;
+
+		layer_data &l = m_layer[i];
+		l.gfx = size;
+		l.address.resize(rows * columns);
+		l.tile.resize(RAM_WORDS, 0xffff);
+		for (u32 tile = 0; tile < l.address.size(); tile++)
 		{
-			l.tilemap = &machine().tilemap().create(*m_gfxdecode, info, TILEMAP_SCAN_ROWS, l.tile_size, l.tile_size, l.columns, l.rows);
+			u16 const word = address((tile % columns) << size, (tile / columns) << size);
+			l.address[tile] = word;
+			l.tile[word | m_code_line] = l.tile[word | m_attr_line] = tile;
 		}
-		else
-		{
-			l.mapper_cb.resolve();
-			l.tilemap = &machine().tilemap().create(*m_gfxdecode, info, l.mapper_cb, l.tile_size, l.tile_size, l.columns, l.rows);
-		}
+
+		l.tilemap = &machine().tilemap().create(*m_mod8, get_info[i], TILEMAP_SCAN_ROWS, 8 << size, 8 << size, columns, rows);
 		if (l.transparent_pen >= 0)
 			l.tilemap->set_transparent_pen(l.transparent_pen);
 	}
+}
 
-	save_item(NAME(m_regs));
+void gaelco_ms_mod7_device::start_formats()
+{
+	gaelco_ms_gal ic7(gaelco_ms_gal::type::GAL20V8_REGISTERED, &m_plds[0x000], 0x157, make_bitmask<u32>(8) << 15, tag());
+	gaelco_ms_gal ic54(gaelco_ms_gal::type::GAL20V8_REGISTERED, &m_plds[0x600], 0x157, make_bitmask<u32>(8) << 15, tag());
+	gaelco_ms_gal ic55(gaelco_ms_gal::type::GAL16V8_REGISTERED, &m_plds[0x800], 0x117, make_bitmask<u32>(4) << 14, tag());
+
+	for (unsigned i = 0; i < m_layer.size(); i++)
+	{
+		auto const lines =
+				[&ic7, &ic54, &ic55, code = select_code(i) + 1] (u8 code_high, u8 attr_low, u8 attr_high) -> u32
+				{
+					u8 const bytes[] = { 0, attr_high, attr_low, code_high };
+					for (u32 step = 1; step <= 3; step++)
+					{
+						u32 const inputs20 = layer_pins(code) | (step << 10) | (u32(bytes[step]) << 2);
+						u32 const inputs16 = (code << 18) | (step << 12) | (u32(bytes[step]) << 2);
+						ic7.clock(inputs20);
+						ic54.clock(inputs20);
+						ic55.clock(inputs16);
+					}
+					u32 const pins7 = ic7.pins(0);
+					u32 const pins54 = ic54.pins(0);
+					u32 const pins55 = ic55.pins(0);
+					return (BIT(pins7, 21, 2) << 11) | (bitswap<2>(pins55, 16, 17) << 13) | (BIT(pins7, 15, 6) << 15) |
+							(bitswap<2>(pins55, 14, 15) << LINES_FLIP_BIT) | (bitswap<5>(pins54, 21, 18, 17, 16, 15) << LINES_COLOR_BIT) |
+							(BIT(pins54, 20) << LINES_PRIORITY_BIT);
+				};
+
+		layer_data &l = m_layer[i];
+		u32 const base = lines(0, 0, 0);
+		u32 const clear = (base & LINES_UNUSED_HIGH) | (l.gfx ? LINES_HALVES : 0);
+		for (u32 byte = 0; byte < 0x100; byte++)
+		{
+			l.code[byte] = lines(byte, 0, 0) & ~clear;
+			l.attr_low[byte] = lines(0, byte, 0) ^ base;
+			l.attr_high[byte] = lines(0, 0, byte) ^ base;
+		}
+	}
 }
 
 
 template <unsigned Layer>
 TILE_GET_INFO_MEMBER(gaelco_ms_mod7_device::get_tile_info)
 {
-	layer_config const &l = m_layer[Layer];
-	u16 const code_word = m_ram[l.code_area][(l.code_offset + tile_index * l.step) & (AREA_WORDS - 1)];
-	u16 const attr_word = m_ram[l.attr_area][(l.attr_offset + tile_index * l.step) & (AREA_WORDS - 1)];
-	u32 code = code_word;
-	u32 color = attr_word & 0x1f;
-	u8 flags = TILE_FLIPYX(BIT(attr_word, 6, 2));
-	u8 category = 0;
-	if (!l.tile_cb.isnull())
-		l.tile_cb(code_word, attr_word, code, color, flags, category);
+	layer_data const &l = m_layer[Layer];
+	u16 const code = m_ram[l.address[tile_index] | m_code_line];
+	u16 const attr = m_ram[l.address[tile_index] | m_attr_line];
+	u32 const lines = l.code[code >> 8] ^ l.attr_low[attr & 0xff] ^ l.attr_high[attr >> 8];
 
-	tileinfo.set(l.gfx, code, color, flags);
-	tileinfo.category = category;
+	tileinfo.set(l.gfx, m_mod8->tile((lines & LINES_ADDRESS) | ((code & 0xff) << 3)), (l.color_base >> 4) + BIT(lines, LINES_COLOR_BIT, 5), BIT(lines, LINES_FLIP_BIT, 2));
+	tileinfo.category = BIT(lines, LINES_PRIORITY_BIT);
+}
+
+offs_t gaelco_ms_mod7_device::ram_address(unsigned area, offs_t offset) const
+{
+	u32 const line = (m_ram_line < 0) ? 1 : BIT(offset, m_ram_line);
+	return m_cpu_lines[area][bitswap<5>(offset, 0, 9, 8, 7, 10)] | (line << 7) | (BIT(offset, 11) << 6) | BIT(offset, 1, 6);
 }
 
 void gaelco_ms_mod7_device::write_ram(unsigned area, offs_t offset, u16 data, u16 mem_mask)
 {
-	offset &= AREA_WORDS - 1;
-	COMBINE_DATA(&m_ram[area][offset]);
-	mark_dirty(area, offset);
-}
-
-void gaelco_ms_mod7_device::mark_dirty(unsigned area, offs_t offset)
-{
-	for (layer_config &l : m_layer)
+	offs_t const address = ram_address(area, offset);
+	COMBINE_DATA(&m_ram[address]);
+	for (layer_data const &l : m_layer)
 	{
-		if (!l.tilemap)
-			continue;
-
-		u32 const tiles = l.columns * l.rows;
-		for (auto const &[source_area, source_offset] : { std::make_pair(l.code_area, l.code_offset), std::make_pair(l.attr_area, l.attr_offset) })
-		{
-			offs_t const word = (offset - source_offset) & (AREA_WORDS - 1);
-			if ((source_area == area) && !(word % l.step) && ((word / l.step) < tiles))
-				l.tilemap->mark_tile_dirty(word / l.step);
-		}
+		if (l.tile[address] < l.address.size())
+			l.tilemap->mark_tile_dirty(l.tile[address]);
 	}
 }
 
 void gaelco_ms_mod7_device::draw(unsigned layer, screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect, u32 flags, u8 priority)
 {
-	layer_config &l = m_layer[layer];
-	l.tilemap->set_scrollx(0, l.x - ((l.xreg >= 0) ? m_regs[l.xreg] : 0));
-	l.tilemap->set_scrolly(0, l.y - ((l.yreg >= 0) ? m_regs[l.yreg] : 0));
+	layer_data const &l = m_layer[layer];
+	unsigned const reg = (layer == 2) ? 6 : (layer * 2);
+	l.tilemap->set_scrollx(0, l.scroll_x - m_regs[reg]);
+	l.tilemap->set_scrolly(0, m_scroll_y - m_regs[reg + 1]);
 	l.tilemap->draw(screen, bitmap, cliprect, flags, priority);
 }
-
