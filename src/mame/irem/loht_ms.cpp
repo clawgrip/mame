@@ -12,13 +12,13 @@
 
     The program is the one of lohtb with the hardware accesses moved. It scrolls two of the three tile
     layers of the MOD 7/4 board and fixes the third one over the status bar, the first four rows of the
-    front layer. It converts the sprites to a list of 127, and drops the rest: parts of the enemies are
-    missing in the final fight.
+    front layer. It clears the third RAM area of the board and doesn't write it again. It converts the
+    sprites to a list of 127, and drops the rest: parts of the enemies are missing in the final fight.
 
     TODO:
     - clocks
-    - the third tile layer is only shown over the status bar, the reason is unknown (the PLDs of the
-      board are read protected)
+    - the PLDs of the MOD 7/4 board, read protected: the stand-ins put the third tile layer in front of
+      the sprites, and take its rows below the status bar from the third RAM area
 */
 
 #include "emu.h"
@@ -68,6 +68,8 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
+	// the cage pulls IC9 pin 16 low for a sprite pixel
+	u32 ic9_cage(bool sprite, u8, u32) { return sprite ? (1U << 16) : 0; }
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void program_map(address_map &map) ATTR_COLD;
@@ -86,12 +88,8 @@ void loht_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &
 
 u32 loht_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect);
-	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
-
-	// the status bar covers the sprites
-	m_mod7->draw(LAYER_STATUS, screen, bitmap, cliprect & rectangle(cliprect.left(), cliprect.right(), 0, 31));
+	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 
 	return 0;
 }
@@ -227,9 +225,8 @@ void loht_ms_state::lohtm(machine_config &config)
 	m_mod7->set_ram_line(12);
 	m_mod7->set_scroll_correction(LAYER_BACK, 1);
 	m_mod7->set_scroll_correction(LAYER_FRONT, 3);
-	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
 	m_mod7->set_scroll_correction(LAYER_STATUS, 3);
-	m_mod7->set_layer_transparent_pen(LAYER_STATUS, 15);
+	m_mod7->set_ic9_cage(FUNC(loht_ms_state::ic9_cage));
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
 
@@ -516,30 +513,48 @@ ROM_START( lohtm ) // really similar to lohtb, even if it runs on 'Modular Hardw
 	ROM_FILL( 0x144, 0x0a, 0x00 )
 	ROM_FILL( 0x14e, 0x02, 0x02 )
 	ROM_FILL( 0x152, 0x05, 0x02 )
-	// IC44: 64 x 64 tiles a layer, the back one in the second RAM area and the other ones in the first
+	// IC9: from the top, the status layer, the sprites (pin 16), the front layer and the back one
+	ROM_FILL( 0x200, 0x02, 0x00 )
+	ROM_FILL( 0x202, 0x01, 0x08 )
+	ROM_FILL( 0x203, 0x01, 0x92 )
+	ROMX_FILL( 0x208, 0x0e1, 0xf7, ROM_SKIP(13) )
+	ROMX_FILL( 0x209, 0x0e1, 0xbf, ROM_SKIP(13) )
+	ROM_FILL( 0x20a, 0x01, 0xfe )
+	ROM_FILL( 0x248, 0x01, 0xfb )
+	ROM_FILL( 0x264, 0x01, 0xf3 )
+	ROM_FILL( 0x2ea, 0x01, 0xfd )
+	ROM_FILL( 0x2ee, 0x17, 0x00 )
+	ROM_FILL( 0x30e, 0x03, 0x03 )
+	ROM_FILL( 0x311, 0x01, 0x01 )
+	// IC44: 64 x 64 tiles a layer, the back one in the second RAM area, the front one in the first, and the status one in the
+	// first for rows 0-3 and in the third, which the program keeps blank, below them
 	ROM_FILL( 0x400, 0x02, 0x00 )
 	ROM_FILL( 0x402, 0x01, 0x0a )
-	ROM_FILL( 0x403, 0x01, 0x92 )
-	ROM_FILL( 0x40e, 0x01, 0xfd )
+	ROM_FILL( 0x403, 0x20, 0x92 )
+	ROM_FILL( 0x427, 0x01, 0xfd )
 	ROM_FILL( 0x436, 0x01, 0xdf )
-	ROMX_FILL( 0x455, 0x006, 0xfd, ROM_SKIP(4) )
-	ROMX_FILL( 0x458, 0x0e2, 0xdf, ROM_SKIP(14) )
-	ROMX_FILL( 0x45d, 0x079, 0xfd, ROM_SKIP(14) )
-	ROM_FILL( 0x45e, 0x01, 0x7f )
-	ROMX_FILL( 0x462, 0x079, 0xee, ROM_SKIP(14) )
-	ROM_FILL( 0x47d, 0x01, 0xf7 )
-	ROMX_FILL( 0x482, 0x006, 0xdf, ROM_SKIP(4) )
-	ROMX_FILL( 0x4a6, 0x00b, 0xfd, ROM_SKIP(9) )
-	ROM_FILL( 0x4aa, 0x01, 0x7f )
-	ROMX_FILL( 0x4ce, 0x006, 0xdf, ROM_SKIP(4) )
-	ROMX_FILL( 0x4d8, 0x061, 0xf7, ROM_SKIP(15) )
-	ROM_FILL( 0x4fb, 0x01, 0x7f )
-	ROM_FILL( 0x511, 0x01, 0x6e )
-	ROM_FILL( 0x525, 0x01, 0xae )
-	ROM_FILL( 0x544, 0x0a, 0x00 )
-	ROM_FILL( 0x54e, 0x02, 0x04 )
+	ROMX_FILL( 0x455, 0x00b, 0xfd, ROM_SKIP(9) )
+	ROMX_FILL( 0x458, 0x079, 0xfd, ROM_SKIP(14) )
+	ROM_FILL( 0x459, 0x01, 0x7f )
+	ROMX_FILL( 0x45d, 0x079, 0xee, ROM_SKIP(14) )
+	ROMX_FILL( 0x462, 0x0c4, 0xdf, ROM_SKIP(14) )
+	ROMX_FILL( 0x47d, 0x006, 0xdf, ROM_SKIP(4) )
+	ROM_FILL( 0x487, 0x01, 0xf7 )
+	ROM_FILL( 0x4a5, 0x01, 0x7f )
+	ROMX_FILL( 0x4ab, 0x006, 0xfd, ROM_SKIP(4) )
+	ROMX_FILL( 0x4ce, 0x00b, 0xdf, ROM_SKIP(9) )
+	ROMX_FILL( 0x4d3, 0x052, 0xf7, ROM_SKIP(8) )
+	ROM_FILL( 0x4fd, 0x01, 0x6e )
+	ROM_FILL( 0x505, 0x01, 0x7f )
+	ROM_FILL( 0x520, 0x01, 0xae )
+	ROMX_FILL( 0x526, 0x010, 0xf7, ROM_SKIP(4) )
+	ROMX_FILL( 0x528, 0x005, 0xbf, ROM_SKIP(3) )
+	ROMX_FILL( 0x52a, 0x010, 0xee, ROM_SKIP(4) )
+	ROMX_FILL( 0x533, 0x005, 0xfb, ROM_SKIP(3) )
+	ROM_FILL( 0x53b, 0x13, 0x00 )
+	ROM_FILL( 0x54f, 0x01, 0x04 )
 	ROM_FILL( 0x550, 0x04, 0x07 )
-	ROM_FILL( 0x554, 0x03, 0x22 )
+	ROMX_FILL( 0x554, 0x003, 0x0a, ROM_SKIP(1) )
 	// IC54: colour in attribute bits 0-3
 	ROM_FILL( 0x600, 0x02, 0x00 )
 	ROM_FILL( 0x602, 0x01, 0x0a )

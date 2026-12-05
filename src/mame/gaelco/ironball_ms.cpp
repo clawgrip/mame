@@ -67,8 +67,6 @@ public:
 	void ironballm(machine_config &config) ATTR_COLD;
 
 private:
-	enum : u8 { LAYER_MIDDLE, LAYER_FRONT, LAYER_BACK };
-
 	required_device<cpu_device> m_maincpu;
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
@@ -79,6 +77,8 @@ private:
 
 	u8 sprite_byte(offs_t offset) const;
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
+	// the sprite board pulls IC9 pin 15 low for a sprite pixel; its priority line on pin 18 is kept low
+	u32 ic9_cage(bool sprite, u8, u32) { return sprite ? ((1U << 15) | (1U << 18)) : 0; }
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void main_map(address_map &map) ATTR_COLD;
@@ -102,10 +102,8 @@ void ironball_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bo
 
 u32 ironball_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
-	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
-	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
+	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 
 	return 0;
 }
@@ -220,8 +218,7 @@ void ironball_ms_state::ironballm(machine_config &config)
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod9);
-	m_mod7->set_sprite_mixer();
-	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15); // the program covers the playfield with pen 0 between levels
+	m_mod7->set_ic9_cage(FUNC(ironball_ms_state::ic9_cage));
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
 

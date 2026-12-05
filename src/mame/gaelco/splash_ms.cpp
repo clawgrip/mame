@@ -61,8 +61,6 @@ public:
 	void splashm(machine_config &config) ATTR_COLD;
 
 private:
-	enum : u8 { LAYER_MIDDLE, LAYER_FRONT };
-
 	required_device<cpu_device> m_maincpu;
 	required_device<cpu_device> m_subcpu;
 
@@ -79,12 +77,17 @@ private:
 	required_memory_bank m_subram;
 	required_memory_bank m_subrom;
 
+	bitmap_ind16 m_background;
+
 	virtual void machine_start() override ATTR_COLD;
 	virtual void machine_reset() override ATTR_COLD;
+	virtual void video_start() override ATTR_COLD;
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	u32 sprite_priority(u8 attr, u8 color) { return BIT(color, 3) ? GFX_PMASK_1 : 0; } // sprite priority line of IC9 assumed from World Rally (same MOD 5/1 GALs)
+	// the sprite board pulls IC9 pin 15 low for a sprite pixel and gives colour bit 3 as its priority line on pin 18,
+	// assumed from World Rally (same MOD 5/1 GALs)
+	u32 ic9_cage(bool sprite, u8 color, u32) { return sprite ? ((1U << 15) | (BIT(color, 3) ? 0 : (1U << 18))) : 0; }
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void splashms_map(address_map &map) ATTR_COLD;
@@ -136,29 +139,24 @@ void splashms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool 
 	x8 = BIT(color, 7);
 }
 
+void splashms_state::video_start()
+{
+	m_screen->register_screen_bitmap(m_background);
+}
+
 uint32_t splashms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-//  bitmap.fill(0, cliprect);
-
+	// the pixels of the background board take the place of layer 2
 	for (int y = cliprect.top(); y <= cliprect.bottom(); y++)
 	{
-		uint16_t *const dst = &bitmap.pix(y);
+		uint16_t *const dst = &m_background.pix(y);
 
 		for (int x = cliprect.left(); x <= cliprect.right(); x++)
-		{
-			uint8_t const pix = m_bitmapram[(y * 512) + x];
-			//if (pix)
-			dst[x] = pix + 0x100;
-		}
+			dst[x] = m_bitmapram[(y * 512) + x] + 0x100;
 	}
 
-	screen.priority().fill(0, cliprect);
-	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES);
-	m_mod7->draw_over_sprites(screen, bitmap, cliprect, 1);
-
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
-
-	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
+	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase(), &m_background);
 
 	return 0;
 }
@@ -311,8 +309,7 @@ void splashms_state::splashm(machine_config &config)
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod9);
-	m_mod7->set_sprite_mixer();
-	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
+	m_mod7->set_ic9_cage(FUNC(splashms_state::ic9_cage));
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
 
@@ -321,7 +318,6 @@ void splashms_state::splashm(machine_config &config)
 	m_mod51->set_list(128, 0x200, true);
 	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(splashms_state::sprite_cb));
-	m_mod51->set_priority_callback(FUNC(splashms_state::sprite_priority));
 }
 
 

@@ -45,20 +45,16 @@
     Euro League. The lower entries are drawn over the higher ones.
 
     The line buffer keeps the pixel of the lowest entry, and the tilemap
-    board can put it behind a tile layer. In the SYSTEM 2 cages the priority
-    line of the sprites that IC9 of the MOD 7 board takes is colour bit 3 on
-    Splash, World Rally and Xor World, and high for every sprite on Big
-    Karnak; colour bit 3 puts the sprite in front of the foreground on Shadow
-    Warriors. Drivers give the priority mask of each entry and draw the tile
-    layers into the screen priority bitmap first, so a sprite behind a layer
-    also hides the higher entries there.
+    board can put it behind a tile layer: IC9 of the MOD 7 board mixes them
+    (see gaelco_ms_mod7.cpp). With other tilemap boards, drivers can give the
+    priority mask of each entry and draw the tile layers into the screen
+    priority bitmap first, so a sprite behind a layer also hides the higher
+    entries there.
 
     TODO:
     - what drives PROM address bits 4-7
     - which attribute and colour lines are fixed on the board
     - the position constants, measured on a board
-    - where the sprite priority line comes from, and which board takes it in
-      the cages with a MOD 21/1 board
 
 ***************************************************************************/
 

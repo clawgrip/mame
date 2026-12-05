@@ -27,31 +27,41 @@
     A3-A10. The layers that have no use for the fifth colour line and the
     priority line keep them high.
 
-    On the SYSTEM 2 cages IC9 takes the pen of layer 0 and its priority line,
-    whether layer 1 is transparent, and from the sprite board whether there
-    is a sprite pixel and its priority line. From the top: layer 1; the pens
-    of layer 0 that IC9 shows over the sprites whose priority line is high,
-    only in the tiles with the priority line (1-7 on Big Karnak, 8-15 on
-    Splash and World Rally); the sprites; layer 0 where its pen isn't 0;
-    layer 2. The drivers say which sprites have the priority line. The cages
-    with a MOD 21/1 board program IC9 for other lines, and their drivers keep
-    their own order of the layers and palette bases.
+    IC9 picks the pixel of a layer or the one of the sprite board's line
+    buffer. It takes the pen of layer 0 on pins 2-5 (bit 3 on pin 2), its
+    priority line on pin 7, the fifth colour lines of layers 0 and 2 on pins
+    8 and 9, and whether layers 2 and 1 have a pixel, a pen other than 15,
+    on pins 1 and 6. Pins 12, 19 and 17 low show layers 0, 1 and 2, and none
+    of them the line buffer. The cage drives pins 13-18 where IC9 doesn't
+    and leaves the others high; the drivers say how, deduced from the
+    programs and the original games. On the SYSTEM 2 cages the sprite board
+    pulls pin 15 low for a sprite pixel and gives its priority line on pin
+    18, and the IC9s show from the top: layer 1; the pens of layer 0 over
+    the sprites whose priority line is high, only in the tiles with the
+    priority line (1-7 on Big Karnak, 8-15 on Splash and World Rally); the
+    sprites; layer 0 where its pen isn't 0; layer 2. The cages with a MOD
+    21/1 board take the sprite pixel to pin 14, 15 or 16; the drivers also
+    give the palette bases of their layers, which differ from game to game.
+    On Toki's and Automat's cages bit 0 of register 4 reaches pin 18
+    inverted: Toki's program sets it to put layer 0 in front of layer 1, and
+    Automat's writes the original game's priority bit there inverted.
 
     Registers 0-1, 2-3 and 6-7 hold the X and Y scroll of the layers, which
-    the counters run against. On Toki bit 0 of register 4 swaps the 16x16
-    layers. Fitted to the games, with no schematics: the map line is the number
-    of lines from the end of the vertical sync pulse, minus the register and 1,
-    and the map pixel the number of pixels from the start of the horizontal
-    blank, minus the register and 16, 18 or 14, depending on the layer. This
-    aligns the layers with the sprites as a real Iron Balls board does, and as
-    the original games do on Big Karnak, Splash and World Rally. In the cages
-    with a MOD 21/1 board it's up to 3 pixels off.
+    the counters run against. Fitted to the games, with no schematics: the
+    map line is the number of lines from the end of the vertical sync pulse,
+    minus the register and 1, and the map pixel the number of pixels from
+    the start of the horizontal blank, minus the register and 16, 18 or 14,
+    depending on the layer. This aligns the layers with the sprites as a
+    real Iron Balls board does, and as the original games do on Big Karnak,
+    Splash and World Rally. In the cages with a MOD 21/1 board it's up to 3
+    pixels off.
 
     The region holds the PLDs every 0x200 bytes, in the order of their
     positions: IC7, IC9, IC44, IC54, IC55 and IC59.
 
     TODO:
-    - the layer mixer of the cages with a MOD 21/1 board
+    - what each cage drives on IC9, and where the palette bases of the cages
+      with a MOD 21/1 board come from
     - the horizontal positions in the cages with a MOD 21/1 board, which the
       drivers correct
     - what the other registers do
@@ -80,6 +90,22 @@ constexpr u32 select_code(unsigned which) { return (which + 1) % 3; }
 // layer code inputs of the GAL20V8s
 constexpr u32 layer_pins(u32 code) { return (BIT(code, 1) << 23) | (BIT(code, 0) << 14); }
 
+// IC9 pins 12-19 stay high where nothing drives them, and the cage can drive 13-18
+constexpr u32 IC9_OUTPUTS = make_bitmask<u32>(8) << 12;
+constexpr u32 IC9_CAGE = make_bitmask<u32>(6) << 13;
+
+// mixer table index: the pen of layer 0 in bits 0-3, its priority and fifth colour lines in bits 4 and 5, whether
+// layers 1 and 2 have a pixel in bits 6 and 7, the fifth colour line of layer 2 in bit 8, the colour of the sprite
+// pixel in bits 9-13, then no sprite pixel and the register input
+constexpr unsigned MIX_SPRITE_SHIFT = 9;
+constexpr u32 MIX_NO_SPRITE = 1 << 14;
+constexpr u32 MIX_REGISTER = 1 << 15;
+
+// what IC9 shows
+enum : u8 { MIX_LAYER0, MIX_LAYER1, MIX_LAYER2, MIX_SPRITE, MIX_BLACK };
+
+constexpr u16 NO_SPRITE = 0xffff;
+
 } // anonymous namespace
 
 
@@ -97,8 +123,12 @@ gaelco_ms_mod7_device::gaelco_ms_mod7_device(const machine_config &mconfig, cons
 	m_code_line(0),
 	m_attr_line(0),
 	m_ram_line(-1),
-	m_sprite_mixer(false),
 	m_scroll_y(0),
+	m_ic9_cage(*this),
+	m_ic9_register_pin(0),
+	m_ic9_register(0),
+	m_ic9_register_bit(0),
+	m_ic9_register_inverted(false),
 	m_regs{ }
 {
 }
@@ -110,7 +140,8 @@ void gaelco_ms_mod7_device::device_start()
 
 	start_ram();
 	start_formats();
-	if (m_sprite_mixer)
+	m_ic9_cage.resolve();
+	if (!m_ic9_cage.isnull())
 		start_mixer();
 
 	// the map pixel and line at the first visible ones when the registers hold 0
@@ -182,13 +213,7 @@ void gaelco_ms_mod7_device::start_ram()
 			l.tile[word | m_code_line] = l.tile[word | m_attr_line] = tile;
 		}
 
-		// the tiles of each value of the priority line are a group
 		l.tilemap = &machine().tilemap().create(*m_mod8, get_info[i], TILEMAP_SCAN_ROWS, 8 << size, 8 << size, columns, rows);
-		if (l.transparent_pen >= 0)
-		{
-			for (unsigned group = 0; group < 2; group++)
-				l.tilemap->map_pen_to_layer(group, l.transparent_pen, TILEMAP_PIXEL_TRANSPARENT);
-		}
 	}
 }
 
@@ -234,21 +259,39 @@ void gaelco_ms_mod7_device::start_formats()
 
 void gaelco_ms_mod7_device::start_mixer()
 {
-	// the pen of layer 0 on pins 2-5 (bit 3 on pin 2), layer 1 not transparent on pin 6 and the priority line of layer 0 on
-	// pin 7; the sprite board pulls pin 15 low for a sprite pixel and gives its priority line on pin 18; pin 12 low shows
-	// layer 0. Pin 16 stays high: Big Karnak's IC9 drives it, Splash's needs it high to show layers 0 and 2
-	gaelco_ms_gal const ic9(gaelco_ms_gal::type::GAL16V8_COMPLEX, &m_plds[0x200], 0x117, (make_bitmask<u32>(8) << 12) & ~u32((1 << 15) | (1 << 18)), tag());
+	gaelco_ms_gal const ic9(gaelco_ms_gal::type::GAL16V8_COMPLEX, &m_plds[0x200], 0x117, IC9_OUTPUTS, tag());
+	u32 const register_pin = m_ic9_register_pin ? (1U << m_ic9_register_pin) : 0;
 
-	for (u32 priority = 0; priority < 2; priority++)
+	m_mixer.resize(1 << 16);
+	for (u32 index = 0; index < m_mixer.size(); index++)
 	{
-		for (u32 pen = 0; pen < 16; pen++)
+		bool const sprite = !(index & MIX_NO_SPRITE);
+		u8 const color = BIT(index, MIX_SPRITE_SHIFT, 5);
+		if ((!sprite && color) || (!register_pin && (index & MIX_REGISTER)))
+			continue;
+
+		// pins 1-9 take index bits 7, 3-0, 6, 4, 5 and 8; the cage can drive its pins from the outputs of IC9
+		u32 const levels = (bitswap<9>(index, 8, 5, 4, 6, 0, 1, 2, 3, 7) << 1) | (IC9_OUTPUTS & ~register_pin) |
+				((index & MIX_REGISTER) ? register_pin : 0);
+		u32 pins = ic9.pins(levels);
+		u32 low = 0;
+		for (int pass = 0; pass < 8; pass++)
 		{
-			u32 const inputs = (bitswap<4>(pen, 0, 1, 2, 3) << 2) | (priority << 7) | (1 << 16);
-			bool const shown = !BIT(ic9.pins(inputs | (1 << 15)), 12);
-			bool const over_sprites = !BIT(ic9.pins(inputs | (1 << 18)), 12);
-			m_layer[0].tilemap->map_pen_to_layer(priority, pen,
-					(shown ? TILEMAP_PIXEL_LAYER0 : TILEMAP_PIXEL_TRANSPARENT) | (over_sprites ? TILEMAP_PIXEL_LAYER1 : 0));
+			u32 const next = m_ic9_cage(sprite, color, pins) & IC9_CAGE & ~register_pin;
+			if (next == low)
+				break;
+			low = next;
+			pins = ic9.pins(levels & ~low);
 		}
+
+		if (!BIT(pins, 12))
+			m_mixer[index] = MIX_LAYER0;
+		else if (!BIT(pins, 19))
+			m_mixer[index] = MIX_LAYER1;
+		else if (!BIT(pins, 17))
+			m_mixer[index] = MIX_LAYER2;
+		else
+			m_mixer[index] = sprite ? MIX_SPRITE : MIX_BLACK; // a line buffer with no sprite pixel shows black
 	}
 }
 
@@ -262,7 +305,7 @@ TILE_GET_INFO_MEMBER(gaelco_ms_mod7_device::get_tile_info)
 	u32 const lines = l.code[code >> 8] ^ l.attr_low[attr & 0xff] ^ l.attr_high[attr >> 8];
 
 	tileinfo.set(l.gfx, m_mod8->tile((lines & LINES_ADDRESS) | ((code & 0xff) << 3)), (l.color_base >> 4) + BIT(lines, LINES_COLOR_BIT, 5), BIT(lines, LINES_FLIP_BIT, 2));
-	tileinfo.category = tileinfo.group = BIT(lines, LINES_PRIORITY_BIT);
+	tileinfo.category = BIT(lines, LINES_PRIORITY_BIT); // for IC9 pin 7
 }
 
 offs_t gaelco_ms_mod7_device::ram_address(unsigned area, offs_t offset) const
@@ -282,17 +325,64 @@ void gaelco_ms_mod7_device::write_ram(unsigned area, offs_t offset, u16 data, u1
 	}
 }
 
-void gaelco_ms_mod7_device::draw(unsigned layer, screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect, u32 flags, u8 priority)
+tilemap_t &gaelco_ms_mod7_device::scroll(unsigned layer)
 {
 	layer_data const &l = m_layer[layer];
 	unsigned const reg = (layer == 2) ? 6 : (layer * 2);
 	l.tilemap->set_scrollx(0, l.scroll_x - m_regs[reg]);
 	l.tilemap->set_scrolly(0, m_scroll_y - m_regs[reg + 1]);
-	l.tilemap->draw(screen, bitmap, cliprect, flags, priority);
+	return *l.tilemap;
 }
 
-void gaelco_ms_mod7_device::draw_over_sprites(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect, u8 priority)
+bitmap_ind16 &gaelco_ms_mod7_device::sprite_bitmap(screen_device &screen, const rectangle &cliprect)
 {
-	assert(m_sprite_mixer);
-	draw(0, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES | TILEMAP_DRAW_LAYER1, priority);
+	if (!m_sprites.valid())
+		screen.register_screen_bitmap(m_sprites);
+	m_sprites.fill(NO_SPRITE, cliprect);
+	return m_sprites;
+}
+
+void gaelco_ms_mod7_device::mix(bitmap_ind16 &bitmap, const rectangle &cliprect, pen_t sprite_base, bitmap_ind16 const *layer2)
+{
+	assert(!m_mixer.empty() && m_sprites.valid());
+
+	tilemap_t &tilemap0 = scroll(0);
+	tilemap_t &tilemap1 = scroll(1);
+	tilemap_t &tilemap2 = scroll(2);
+	bitmap_ind16 const &pixmap0 = tilemap0.pixmap();
+	bitmap_ind8 const &flagsmap0 = tilemap0.flagsmap();
+	bitmap_ind16 const &pixmap1 = tilemap1.pixmap();
+	bitmap_ind16 const &pixmap2 = tilemap2.pixmap();
+	int const scrollx0 = tilemap0.scrollx(), scrollx1 = tilemap1.scrollx(), scrollx2 = tilemap2.scrollx();
+	u32 const xmask0 = tilemap0.width() - 1, xmask1 = tilemap1.width() - 1, xmask2 = tilemap2.width() - 1;
+	u16 const base0 = m_layer[0].color_base;
+	u16 const base2 = m_layer[2].color_base;
+	u32 const reg = (m_ic9_register_pin && (BIT(m_regs[m_ic9_register], m_ic9_register_bit) != m_ic9_register_inverted)) ? MIX_REGISTER : 0;
+	u16 const black = m_mod8->palette().black_pen();
+
+	for (int y = cliprect.top(); y <= cliprect.bottom(); y++)
+	{
+		u32 const row0 = (y + tilemap0.scrolly()) & (tilemap0.height() - 1);
+		u16 const *const pixels0 = &pixmap0.pix(row0);
+		u8 const *const flags0 = &flagsmap0.pix(row0);
+		u16 const *const pixels1 = &pixmap1.pix((y + tilemap1.scrolly()) & (tilemap1.height() - 1));
+		u16 const *const pixels2 = &pixmap2.pix((y + tilemap2.scrolly()) & (tilemap2.height() - 1));
+		u16 const *const other2 = layer2 ? &layer2->pix(y) : nullptr;
+		u16 const *const sprites = &m_sprites.pix(y);
+		u16 *const dest = &bitmap.pix(y);
+
+		for (int x = cliprect.left(); x <= cliprect.right(); x++)
+		{
+			u32 const column0 = (x + scrollx0) & xmask0;
+			u16 const pixel0 = pixels0[column0];
+			u16 const pixel1 = pixels1[(x + scrollx1) & xmask1];
+			u16 const pixel2 = pixels2[(x + scrollx2) & xmask2];
+			u16 const sprite = sprites[x];
+			u32 const index = (pixel0 & 0x0f) | ((flags0[column0] & TILEMAP_PIXEL_CATEGORY_MASK) << 4) | (BIT(pixel0 - base0, 8) << 5) |
+					(u32((pixel1 & 0x0f) != 0x0f) << 6) | (u32((pixel2 & 0x0f) != 0x0f) << 7) | (BIT(pixel2 - base2, 8) << 8) |
+					((sprite == NO_SPRITE) ? MIX_NO_SPRITE : (((sprite - sprite_base) & 0x1f0) << (MIX_SPRITE_SHIFT - 4))) | reg;
+			u16 const shown[] = { pixel0, pixel1, other2 ? other2[x] : pixel2, sprite, black };
+			dest[x] = shown[m_mixer[index]];
+		}
+	}
 }

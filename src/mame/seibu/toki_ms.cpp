@@ -304,6 +304,8 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
+	// the cage pulls IC9 pin 16 low for a sprite pixel
+	u32 ic9_cage(bool sprite, u8, u32) { return sprite ? (1U << 16) : 0; }
 
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
@@ -321,19 +323,8 @@ void toki_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &
 
 uint32_t toki_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	bitmap.fill(m_mod21->black_pen());
-	if (BIT(m_mod7->reg(4), 0))
-	{
-		m_mod7->draw(LAYER_BK2, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
-		m_mod7->draw(LAYER_BK1, screen, bitmap, cliprect);
-	}
-	else
-	{
-		m_mod7->draw(LAYER_BK1, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
-		m_mod7->draw(LAYER_BK2, screen, bitmap, cliprect);
-	}
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
-	m_mod7->draw(LAYER_TEXT, screen, bitmap, cliprect);
+	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 
 	return 0;
 }
@@ -479,19 +470,19 @@ void toki_ms_state::tokim(machine_config &config)
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
 	m_mod21->set_screen(m_screen);
 
-	// the program writes registers 6 and 7 with no scroll, bit 0 of register 4 swaps the background layers
+	// the program writes registers 6 and 7 with no scroll, and sets bit 0 of register 4 to put the first background
+	// layer in front of the second one, which IC9 takes inverted on pin 18
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod21);
 	m_mod7->set_scroll_correction(LAYER_BK1, 3);
 	m_mod7->set_layer_color_base(LAYER_BK1, 0x200);
-	m_mod7->set_layer_transparent_pen(LAYER_BK1, 15);
 	m_mod7->set_scroll_correction(LAYER_BK2, 3);
 	m_mod7->set_layer_color_base(LAYER_BK2, 0x300);
-	m_mod7->set_layer_transparent_pen(LAYER_BK2, 15);
 	m_mod7->set_scroll_correction(LAYER_TEXT, 1);
 	m_mod7->set_layer_color_base(LAYER_TEXT, 0x100);
-	m_mod7->set_layer_transparent_pen(LAYER_TEXT, 15);
+	m_mod7->set_ic9_cage(FUNC(toki_ms_state::ic9_cage));
+	m_mod7->set_ic9_register_input(18, 4, 0, true);
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
 

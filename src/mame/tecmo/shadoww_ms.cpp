@@ -83,7 +83,7 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	u32 sprite_priority(u8 attr, u8 color);
+	u32 ic9_cage(bool sprite, u8 color, u32 pins);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
@@ -99,20 +99,17 @@ void shadoww_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, boo
 	x8 = BIT(~color, 7);
 }
 
-u32 shadoww_ms_state::sprite_priority(u8 attr, u8 color)
+u32 shadoww_ms_state::ic9_cage(bool sprite, u8 color, u32 pins)
 {
-	// colour bit 3 puts the sprite in front of the foreground
-	return BIT(color, 3) ? 0 : GFX_PMASK_1;
+	// IC9 shows the sprite pixel with pin 14 low: the cage pulls it low for the sprites with colour bit 3, which go in
+	// front of the foreground, and where the foreground has no pixel (pin 15 high)
+	return (sprite && (BIT(color, 3) || BIT(pins, 15))) ? (1U << 14) : 0;
 }
 
 uint32_t shadoww_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	screen.priority().fill(0, cliprect);
-
-	m_mod7->draw(LAYER_BG, screen, bitmap, cliprect);
-	m_mod7->draw(LAYER_FG, screen, bitmap, cliprect, 0, 1);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
-	m_mod7->draw(LAYER_TEXT, screen, bitmap, cliprect);
+	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 
 	return 0;
 }
@@ -259,11 +256,10 @@ void shadoww_ms_state::shadowwm(machine_config &config)
 	m_mod7->set_ram_line(0);
 	m_mod7->set_scroll_correction(LAYER_FG, 3);
 	m_mod7->set_layer_color_base(LAYER_FG, 0x200);
-	m_mod7->set_layer_transparent_pen(LAYER_FG, 15);
 	m_mod7->set_scroll_correction(LAYER_BG, 3);
 	m_mod7->set_layer_color_base(LAYER_BG, 0x300);
 	m_mod7->set_scroll_correction(LAYER_TEXT, 3);
-	m_mod7->set_layer_transparent_pen(LAYER_TEXT, 15);
+	m_mod7->set_ic9_cage(FUNC(shadoww_ms_state::ic9_cage));
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
 
@@ -271,7 +267,6 @@ void shadoww_ms_state::shadowwm(machine_config &config)
 	m_mod51->set_timing(m_mod21);
 	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(shadoww_ms_state::sprite_cb));
-	m_mod51->set_priority_callback(FUNC(shadoww_ms_state::sprite_priority));
 
 	// sound hardware
 	SPEAKER(config, "mono").front_center();

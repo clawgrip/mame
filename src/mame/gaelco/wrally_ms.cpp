@@ -75,8 +75,6 @@ protected:
 	virtual void machine_start() override ATTR_COLD;
 
 private:
-	enum : u8 { LAYER_MIDDLE, LAYER_FRONT, LAYER_BACK };
-
 	required_device<cpu_device> m_maincpu;
 	required_device<screen_device> m_screen;
 	required_device<gfxdecode_device> m_gfxdecode;
@@ -91,7 +89,8 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	u32 sprite_priority(u8 attr, u8 color) { return BIT(color, 3) ? GFX_PMASK_1 : 0; } // colour bit 3 is the sprite priority line of IC9
+	// the sprite board pulls IC9 pin 15 low for a sprite pixel and gives colour bit 3 as its priority line on pin 18
+	u32 ic9_cage(bool sprite, u8 color, u32) { return sprite ? ((1U << 15) | (BIT(color, 3) ? 0 : (1U << 18))) : 0; }
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void okim6295_bankswitch_w(u8 data);
@@ -111,16 +110,8 @@ void wrally_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool
 
 u32 wrally_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	screen.priority().fill(0, cliprect);
-	bitmap.fill(0, cliprect);
-
-	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect);
-	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES);
-	m_mod7->draw_over_sprites(screen, bitmap, cliprect, 1);
-
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
-
-	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
+	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 
 	return 0;
 }
@@ -268,8 +259,7 @@ void wrally_ms_state::wrally_ms(machine_config &config)
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod9);
-	m_mod7->set_sprite_mixer();
-	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
+	m_mod7->set_ic9_cage(FUNC(wrally_ms_state::ic9_cage));
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
 
@@ -278,7 +268,6 @@ void wrally_ms_state::wrally_ms(machine_config &config)
 	m_mod51->set_list(256, 0x400, true);
 	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(wrally_ms_state::sprite_cb));
-	m_mod51->set_priority_callback(FUNC(wrally_ms_state::sprite_priority));
 
 	OKIM6295(config, m_oki, 1_MHz_XTAL, okim6295_device::PIN7_HIGH); // PIN 7 seems like it's not connected to anything at all
 	m_oki->set_addrmap(0, &wrally_ms_state::oki_map);

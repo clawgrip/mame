@@ -184,6 +184,8 @@ private:
 
 	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 
+	// the cage pulls IC9 pin 15 low for a sprite pixel
+	u32 ic9_cage(bool sprite, u8, u32) { return sprite ? (1U << 15) : 0; }
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 };
 
@@ -266,10 +268,8 @@ void dec0_ms_state::install_mod1(address_space_installer &space, offs_t start, o
 
 uint32_t automat_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	m_mod7->draw(PF2, screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
-	m_mod7->draw(PF1, screen, bitmap, cliprect);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
-	m_mod7->draw(TX, screen, bitmap, cliprect);
+	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 	return 0;
 }
 
@@ -684,18 +684,18 @@ void automat_ms_state::automatm(machine_config &config)
 
 	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_automatm);
 
-	// the program writes the X scroll inverted minus 48 and 50, and registers 6 and 7 with no scroll
+	// the program writes the X scroll inverted minus 48 and 50, and registers 6 and 7 with no scroll; IC9 takes bit 0
+	// of register 4 inverted on pin 18, as on Toki, where the program writes the original game's priority bit inverted
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod21);
 	m_mod7->set_scroll_correction(PF2, -1);
 	m_mod7->set_layer_color_base(PF2, 0x300);
-	m_mod7->set_layer_transparent_pen(PF2, 15);
 	m_mod7->set_scroll_correction(PF1, 3);
 	m_mod7->set_layer_color_base(PF1, 0x100);
-	m_mod7->set_layer_transparent_pen(PF1, 15);
 	m_mod7->set_scroll_correction(TX, -1);
-	m_mod7->set_layer_transparent_pen(TX, 15);
+	m_mod7->set_ic9_cage(FUNC(automat_ms_state::ic9_cage));
+	m_mod7->set_ic9_register_input(18, 4, 0, true);
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
 	m_mod8->set_reversed();

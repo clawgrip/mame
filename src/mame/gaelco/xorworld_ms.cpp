@@ -62,8 +62,6 @@ public:
 	void xorworld_ms(machine_config &config) ATTR_COLD;
 
 private:
-	enum : u8 { LAYER_MIDDLE, LAYER_FRONT, LAYER_BACK };
-
 	required_device<cpu_device> m_maincpu;
 	required_device<screen_device> m_screen;
 	required_device<gfxdecode_device> m_gfxdecode;
@@ -75,7 +73,9 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	u32 sprite_priority(u8 attr, u8 color) { return BIT(color, 3) ? GFX_PMASK_1 : 0; } // sprite priority line of IC9 assumed from World Rally (same MOD 5/1 GALs)
+	// the sprite board pulls IC9 pin 15 low for a sprite pixel and gives colour bit 3 as its priority line on pin 18,
+	// assumed from World Rally (same MOD 5/1 GALs)
+	u32 ic9_cage(bool sprite, u8 color, u32) { return sprite ? ((1U << 15) | (BIT(color, 3) ? 0 : (1U << 18))) : 0; }
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void xorworld_ms_map(address_map &map) ATTR_COLD;
@@ -94,15 +94,8 @@ void xorworld_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bo
 
 u32 xorworld_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	screen.priority().fill(0, cliprect);
-
-	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect);
-	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES);
-	m_mod7->draw_over_sprites(screen, bitmap, cliprect, 1);
-
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
-
-	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
+	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 
 	return 0;
 }
@@ -215,8 +208,7 @@ void xorworld_ms_state::xorworld_ms(machine_config &config)
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod9);
-	m_mod7->set_sprite_mixer();
-	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
+	m_mod7->set_ic9_cage(FUNC(xorworld_ms_state::ic9_cage));
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
 
@@ -225,7 +217,6 @@ void xorworld_ms_state::xorworld_ms(machine_config &config)
 	m_mod51->set_list(256, 0x400, true);
 	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(xorworld_ms_state::sprite_cb));
-	m_mod51->set_priority_callback(FUNC(xorworld_ms_state::sprite_priority));
 }
 
 // the PLDs of the MOD 7/4 board aren't dumped, contents that fit the program and the graphics
