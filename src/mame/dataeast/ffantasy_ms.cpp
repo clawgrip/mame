@@ -268,7 +268,7 @@ void dec0_ms_state::install_mod1(address_space_installer &space, offs_t start, o
 
 uint32_t automat_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(m_mod7->sprite_bitmap(cliprect), cliprect, *m_gfxdecode->gfx(0));
 	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 	return 0;
 }
@@ -295,10 +295,10 @@ void automat_ms_state::mod6_install(address_space_installer &space, offs_t start
 	case 0xc:
 	case 0xd:
 	{
-		unsigned const area = select - 0xb;
+		u8 const area = select - 0xb;
 		offs_t const base = BIT(lines, 0) << 11;
 		space.install_readwrite_handler(start, end,
-				read16sm_delegate(*this, [this, area, base] (offs_t offset) { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
+				read16sm_delegate(*this, [this, area, base] (offs_t offset) -> u16 { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
 				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { m_mod7->write_ram(area, base | offset, data, mem_mask); }, "mod7_ram_w"));
 		break;
 	}
@@ -700,7 +700,7 @@ void automat_ms_state::automatm(machine_config &config)
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
 	m_mod8->set_reversed();
 
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(automat_ms_state::sprite_cb));
 }
 
@@ -708,7 +708,7 @@ void ffantasy_ms_state::video(machine_config &config)
 {
 	m_screen->screen_vblank().set(FUNC(ffantasy_ms_state::vblank_irq));
 
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 
 	GAELCO_MS_MOD4(config, m_mod4_tx);
 	m_mod4_tx->set_timing(m_mod21);
@@ -780,7 +780,7 @@ void ffantasy_ms_state::secretagm(machine_config &config)
 	ffantasym(config);
 
 	// Exactly the same hardware configuration as 'ffantasym', but with a 22.1184 MHz xtal on the CPU PCB.
-	m_maincpu->set_clock(22.1184_MHz_XTAL);
+	m_maincpu->set_clock(22.1184_MHz_XTAL / 2); // divisor unknown
 	m_maincpu->set_addrmap(AS_PROGRAM, &ffantasy_ms_state::secretagm_map);
 
 	m_screen->set_screen_update(FUNC(ffantasy_ms_state::screen_update_secretagm));

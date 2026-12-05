@@ -83,7 +83,7 @@ void gaelco_ms_mod3_pal_device::device_start()
 	if (!file || (jedbin_parse(*file, &jed) != JEDERR_NONE) || (jed.numfuses != 40 * 40))
 		throw emu_fatalerror("%s: bad PAL20X4 fuse map\n", tag());
 
-	for (unsigned row = 0; row < 40; row++)
+	for (u32 row = 0; row < 40; row++)
 	{
 		for (auto const &input : INPUTS)
 		{
@@ -105,7 +105,7 @@ u32 gaelco_ms_mod3_pal_device::levels(u32 inputs) const
 {
 	// registered outputs feed back from the flip-flops
 	u32 levels = inputs & INPUT_PINS;
-	for (unsigned i = 0; i < std::size(REGISTERED); i++)
+	for (u32 i = 0; i < std::size(REGISTERED); i++)
 	{
 		if (!BIT(m_regs, i))
 			levels |= 1U << REGISTERED[i].pin;
@@ -114,7 +114,7 @@ u32 gaelco_ms_mod3_pal_device::levels(u32 inputs) const
 	// combinatorial outputs feed back from their pins, so let them settle
 	for (auto const &output : COMBINATORIAL)
 		levels |= 1U << output.pin;
-	for (unsigned pass = 0; pass < std::size(COMBINATORIAL); pass++)
+	for (u32 pass = 0; pass < std::size(COMBINATORIAL); pass++)
 	{
 		u32 const previous = levels;
 		for (auto const &output : COMBINATORIAL)
@@ -138,9 +138,9 @@ void gaelco_ms_mod3_pal_device::clock_registers(u32 inputs)
 {
 	u32 const pins = levels(inputs);
 	u8 regs = 0;
-	for (unsigned i = 0; i < std::size(REGISTERED); i++)
+	for (u32 i = 0; i < std::size(REGISTERED); i++)
 	{
-		unsigned const row = REGISTERED[i].row;
+		u8 const row = REGISTERED[i].row;
 		bool const first = term(row, pins) || term(row + 1, pins);
 		bool const second = term(row + 2, pins) || term(row + 3, pins);
 		regs |= u8(first != second) << i;

@@ -73,6 +73,8 @@
 
 #include "gaelco_ms_gal.h"
 
+#include "screen.h"
+
 
 namespace {
 
@@ -85,7 +87,7 @@ constexpr u32 LINES_PRIORITY_BIT = 28;
 constexpr u32 LINES_UNUSED_HIGH = 0x18000000; // fifth colour line and priority
 
 // RAM area or layer 0, 1 or 2 as the PLDs take it
-constexpr u32 select_code(unsigned which) { return (which + 1) % 3; }
+constexpr u32 select_code(u32 which) { return (which + 1) % 3; }
 
 // layer code inputs of the GAL20V8s
 constexpr u32 layer_pins(u32 code) { return (BIT(code, 1) << 23) | (BIT(code, 0) << 14); }
@@ -97,9 +99,10 @@ constexpr u32 IC9_CAGE = make_bitmask<u32>(6) << 13;
 // mixer table index: the pen of layer 0 in bits 0-3, its priority and fifth colour lines in bits 4 and 5, whether
 // layers 1 and 2 have a pixel in bits 6 and 7, the fifth colour line of layer 2 in bit 8, the colour of the sprite
 // pixel in bits 9-13, then no sprite pixel and the register input
-constexpr unsigned MIX_SPRITE_SHIFT = 9;
+constexpr u32 MIX_SPRITE_SHIFT = 9;
 constexpr u32 MIX_NO_SPRITE = 1 << 14;
 constexpr u32 MIX_REGISTER = 1 << 15;
+constexpr u32 MIX_ENTRIES = 1 << 16;
 
 // what IC9 shows
 enum : u8 { MIX_LAYER0, MIX_LAYER1, MIX_LAYER2, MIX_SPRITE, MIX_BLACK };
@@ -114,6 +117,7 @@ DEFINE_DEVICE_TYPE(GAELCO_MS_MOD7, gaelco_ms_mod7_device, "gaelco_ms_mod7", "Gae
 
 gaelco_ms_mod7_device::gaelco_ms_mod7_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, GAELCO_MS_MOD7, tag, owner, clock),
+	device_video_interface(mconfig, *this),
 	m_mod8(*this, finder_base::DUMMY_TAG),
 	m_timing(*this, finder_base::DUMMY_TAG),
 	m_plds(*this, DEVICE_SELF),
@@ -143,10 +147,11 @@ void gaelco_ms_mod7_device::device_start()
 	m_ic9_cage.resolve();
 	if (!m_ic9_cage.isnull())
 		start_mixer();
+	screen().register_screen_bitmap(m_sprites);
 
 	// the map pixel and line at the first visible ones when the registers hold 0
 	constexpr s8 LAYER_X[] = { -16, -18, -14 };
-	for (unsigned i = 0; i < m_layer.size(); i++)
+	for (u32 i = 0; i < m_layer.size(); i++)
 		m_layer[i].scroll_x += m_timing->hblank_to_visible() - m_timing->origin_x() + LAYER_X[i];
 	m_scroll_y = m_timing->vsync_to_visible() - m_timing->origin_y() - 1;
 
@@ -159,7 +164,7 @@ void gaelco_ms_mod7_device::start_ram()
 	gaelco_ms_gal const ic59(gaelco_ms_gal::type::GAL16V8_COMPLEX, &m_plds[0xa00], 0x117, make_bitmask<u32>(8) << 12, tag());
 
 	// the CPU board (pin 9 high): the area on pins 1 and 2, and A10, A7-A9 and A0 on pins 3-7
-	for (unsigned area = 0; area < m_cpu_lines.size(); area++)
+	for (u32 area = 0; area < m_cpu_lines.size(); area++)
 	{
 		for (u32 i = 0; i < m_cpu_lines[area].size(); i++)
 		{
@@ -177,7 +182,7 @@ void gaelco_ms_mod7_device::start_ram()
 			tilemap_get_info_delegate(*this, FUNC(gaelco_ms_mod7_device::get_tile_info<1>)),
 			tilemap_get_info_delegate(*this, FUNC(gaelco_ms_mod7_device::get_tile_info<2>)) };
 
-	for (unsigned i = 0; i < m_layer.size(); i++)
+	for (u32 i = 0; i < m_layer.size(); i++)
 	{
 		// the RAM address for a position in 8 x 8 pixel units
 		auto const address =
@@ -194,7 +199,7 @@ void gaelco_ms_mod7_device::start_ram()
 
 		// 16x16 tiles don't use the lowest position lines, and smaller maps the highest ones
 		u16 const origin = address(0, 0);
-		unsigned const size = (address(1, 0) == origin) ? 1 : 0;
+		u8 const size = (address(1, 0) == origin) ? 1 : 0;
 		u32 columns = 0x100 >> size;
 		while ((columns > 1) && (address((columns >> 1) << size, 0) == origin))
 			columns >>= 1;
@@ -204,9 +209,11 @@ void gaelco_ms_mod7_device::start_ram()
 
 		layer_data &l = m_layer[i];
 		l.gfx = size;
-		l.address.resize(rows * columns);
-		l.tile.resize(RAM_WORDS, 0xffff);
-		for (u32 tile = 0; tile < l.address.size(); tile++)
+		l.tiles = rows * columns;
+		l.address = make_unique_clear<u16 []>(l.tiles);
+		l.tile = make_unique_clear<u16 []>(RAM_WORDS);
+		std::fill_n(l.tile.get(), RAM_WORDS, 0xffff);
+		for (u32 tile = 0; tile < l.tiles; tile++)
 		{
 			u16 const word = address((tile % columns) << size, (tile / columns) << size);
 			l.address[tile] = word;
@@ -223,7 +230,7 @@ void gaelco_ms_mod7_device::start_formats()
 	gaelco_ms_gal ic54(gaelco_ms_gal::type::GAL20V8_REGISTERED, &m_plds[0x600], 0x157, make_bitmask<u32>(8) << 15, tag());
 	gaelco_ms_gal ic55(gaelco_ms_gal::type::GAL16V8_REGISTERED, &m_plds[0x800], 0x117, make_bitmask<u32>(4) << 14, tag());
 
-	for (unsigned i = 0; i < m_layer.size(); i++)
+	for (u32 i = 0; i < m_layer.size(); i++)
 	{
 		auto const lines =
 				[&ic7, &ic54, &ic55, code = select_code(i) + 1] (u8 code_high, u8 attr_low, u8 attr_high) -> u32
@@ -262,8 +269,8 @@ void gaelco_ms_mod7_device::start_mixer()
 	gaelco_ms_gal const ic9(gaelco_ms_gal::type::GAL16V8_COMPLEX, &m_plds[0x200], 0x117, IC9_OUTPUTS, tag());
 	u32 const register_pin = m_ic9_register_pin ? (1U << m_ic9_register_pin) : 0;
 
-	m_mixer.resize(1 << 16);
-	for (u32 index = 0; index < m_mixer.size(); index++)
+	m_mixer = make_unique_clear<u8 []>(MIX_ENTRIES);
+	for (u32 index = 0; index < MIX_ENTRIES; index++)
 	{
 		bool const sprite = !(index & MIX_NO_SPRITE);
 		u8 const color = BIT(index, MIX_SPRITE_SHIFT, 5);
@@ -296,7 +303,7 @@ void gaelco_ms_mod7_device::start_mixer()
 }
 
 
-template <unsigned Layer>
+template <u32 Layer>
 TILE_GET_INFO_MEMBER(gaelco_ms_mod7_device::get_tile_info)
 {
 	layer_data const &l = m_layer[Layer];
@@ -308,43 +315,41 @@ TILE_GET_INFO_MEMBER(gaelco_ms_mod7_device::get_tile_info)
 	tileinfo.category = BIT(lines, LINES_PRIORITY_BIT); // for IC9 pin 7
 }
 
-offs_t gaelco_ms_mod7_device::ram_address(unsigned area, offs_t offset) const
+offs_t gaelco_ms_mod7_device::ram_address(u32 area, offs_t offset) const
 {
 	u32 const line = (m_ram_line < 0) ? 1 : BIT(offset, m_ram_line);
 	return m_cpu_lines[area][bitswap<5>(offset, 0, 9, 8, 7, 10)] | (line << 7) | (BIT(offset, 11) << 6) | BIT(offset, 1, 6);
 }
 
-void gaelco_ms_mod7_device::write_ram(unsigned area, offs_t offset, u16 data, u16 mem_mask)
+void gaelco_ms_mod7_device::write_ram(u32 area, offs_t offset, u16 data, u16 mem_mask)
 {
 	offs_t const address = ram_address(area, offset);
 	COMBINE_DATA(&m_ram[address]);
 	for (layer_data const &l : m_layer)
 	{
-		if (l.tile[address] < l.address.size())
+		if (l.tile[address] < l.tiles)
 			l.tilemap->mark_tile_dirty(l.tile[address]);
 	}
 }
 
-tilemap_t &gaelco_ms_mod7_device::scroll(unsigned layer)
+tilemap_t &gaelco_ms_mod7_device::scroll(u32 layer)
 {
 	layer_data const &l = m_layer[layer];
-	unsigned const reg = (layer == 2) ? 6 : (layer * 2);
+	u32 const reg = (layer == 2) ? 6 : (layer * 2);
 	l.tilemap->set_scrollx(0, l.scroll_x - m_regs[reg]);
 	l.tilemap->set_scrolly(0, m_scroll_y - m_regs[reg + 1]);
 	return *l.tilemap;
 }
 
-bitmap_ind16 &gaelco_ms_mod7_device::sprite_bitmap(screen_device &screen, const rectangle &cliprect)
+bitmap_ind16 &gaelco_ms_mod7_device::sprite_bitmap(const rectangle &cliprect)
 {
-	if (!m_sprites.valid())
-		screen.register_screen_bitmap(m_sprites);
 	m_sprites.fill(NO_SPRITE, cliprect);
 	return m_sprites;
 }
 
 void gaelco_ms_mod7_device::mix(bitmap_ind16 &bitmap, const rectangle &cliprect, pen_t sprite_base, bitmap_ind16 const *layer2)
 {
-	assert(!m_mixer.empty() && m_sprites.valid());
+	assert(m_mixer);
 
 	tilemap_t &tilemap0 = scroll(0);
 	tilemap_t &tilemap1 = scroll(1);

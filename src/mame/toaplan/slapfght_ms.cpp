@@ -415,7 +415,7 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 	m_mod51->set_timing(m_mod21);
 	m_mod51->set_position_correction(0, -1); // see the TODO
 	m_mod51->set_list(128, 0, false); // no colour bytes
-	m_mod51->list_r().set([this] (offs_t offset) { return m_spriteram[offset]; });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return m_spriteram[offset]; });
 	m_mod51->set_sprite_callback(FUNC(slapfght_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4_pf);

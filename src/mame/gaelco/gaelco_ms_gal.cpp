@@ -85,7 +85,7 @@ gaelco_ms_gal::gaelco_ms_gal(type kind, u8 const *data, u32 length, u32 outputs,
 	m_active_high(0),
 	m_flipflops(0xff)
 {
-	gal_layout const &layout = LAYOUTS[unsigned(kind)];
+	gal_layout const &layout = LAYOUTS[u8(kind)];
 
 	// AC0, after SYN, is set in both modes
 	jed_data jed;

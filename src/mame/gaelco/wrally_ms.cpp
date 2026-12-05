@@ -110,7 +110,7 @@ void wrally_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool
 
 u32 wrally_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(m_mod7->sprite_bitmap(cliprect), cliprect, *m_gfxdecode->gfx(0));
 	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 
 	return 0;
@@ -266,7 +266,7 @@ void wrally_ms_state::wrally_ms(machine_config &config)
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod9);
 	m_mod51->set_list(256, 0x400, true);
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(wrally_ms_state::sprite_cb));
 
 	OKIM6295(config, m_oki, 1_MHz_XTAL, okim6295_device::PIN7_HIGH); // PIN 7 seems like it's not connected to anything at all

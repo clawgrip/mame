@@ -61,7 +61,7 @@ gaelco_ms_mod3_decoder_device::gaelco_ms_mod3_decoder_device(const machine_confi
 void gaelco_ms_mod3_decoder_device::map(address_map &map)
 {
 	map(0x0000, 0xffff).view(m_view);
-	for (unsigned i = 0; i < views(); i++)
+	for (u32 i = 0; i < views(); i++)
 		m_view[i];
 }
 
@@ -70,15 +70,15 @@ void gaelco_ms_mod3_decoder_device::device_start()
 	m_install_cb.resolve();
 
 	// the PROM output can change at every step of its lowest address line
-	unsigned lowest = 16;
+	u32 lowest = 16;
 	for (u8 const line : m_lines)
 	{
 		if (line < 0x20)
-			lowest = std::min<unsigned>(lowest, line & 0x0f);
+			lowest = std::min<u32>(lowest, line & 0x0f);
 	}
 	offs_t const step = 1 << lowest;
 
-	for (unsigned i = 0; i < views(); i++)
+	for (u32 i = 0; i < views(); i++)
 	{
 		u8 const latch = view_latch(i);
 		for (bool const write : { false, true })
@@ -128,7 +128,7 @@ void gaelco_ms_mod3_decoder_device::latch_w(u8 data)
 u8 gaelco_ms_mod3_decoder_device::decode(offs_t address, bool write, u8 latch) const
 {
 	offs_t index = 0;
-	for (unsigned i = 0; i < m_lines.size(); i++)
+	for (u32 i = 0; i < m_lines.size(); i++)
 	{
 		u8 const line = m_lines[i];
 		bool state;
@@ -144,16 +144,16 @@ u8 gaelco_ms_mod3_decoder_device::decode(offs_t address, bool write, u8 latch) c
 	return m_prom[index];
 }
 
-unsigned gaelco_ms_mod3_decoder_device::views() const
+u32 gaelco_ms_mod3_decoder_device::views() const
 {
-	return 1U << std::popcount(unsigned(m_latch_mask));
+	return 1U << std::popcount(m_latch_mask);
 }
 
-unsigned gaelco_ms_mod3_decoder_device::view_index(u8 latch) const
+u32 gaelco_ms_mod3_decoder_device::view_index(u8 latch) const
 {
 	// the latch bits in the mask, packed
-	unsigned index = 0;
-	for (unsigned bit = 0, n = 0; bit < 8; bit++)
+	u32 index = 0;
+	for (u32 bit = 0, n = 0; bit < 8; bit++)
 	{
 		if (BIT(m_latch_mask, bit))
 			index |= BIT(latch, bit) << n++;
@@ -161,10 +161,10 @@ unsigned gaelco_ms_mod3_decoder_device::view_index(u8 latch) const
 	return index;
 }
 
-u8 gaelco_ms_mod3_decoder_device::view_latch(unsigned index) const
+u8 gaelco_ms_mod3_decoder_device::view_latch(u32 index) const
 {
 	u8 latch = 0;
-	for (unsigned bit = 0, n = 0; bit < 8; bit++)
+	for (u32 bit = 0, n = 0; bit < 8; bit++)
 	{
 		if (BIT(m_latch_mask, bit))
 			latch |= BIT(index, n++) << bit;

@@ -24,15 +24,19 @@
     areas. Each decoder fits the EPROMs of its board: Cabal's keeps pin 12
     high for its 27C256s, Blood Bros.'s takes IC17/IC8 and IC20/IC11 for one
     256 KB area, pin 19 choosing the pair, and Twin Cobra's gives opcode
-    fetches and data reads different halves of IC17/IC8.
+    fetches and data reads different halves of IC17/IC8. Iron Balls'
+    development board (MOD 6-ESP) has the same decoder, with RAM sockets on
+    code 6.
 
     With pin 18 high the code selects a board on the bus: 8 the palette
-    (MOD 21/1), 9 the sprites (MOD 51) and 15 the sound board (MOD 1) in
-    every game, the other codes the tile boards. The upper lines seem to be
-    the A12 and A13 the boards see: Shadow Warriors' decoder takes the tile
-    maps of two layers from pages that differ only in pin 12. Pages that no
-    board uses give code 3 on some decoders and code 15 on others, where the
-    MOD 1 board then answers.
+    (MOD 21/1, or MOD 9/2 in the SYSTEM 2 cages), 9 the sprites (MOD 51) and
+    15 the sound board (MOD 1 or MOD 9/2) in every game, the other codes the
+    tile boards. The upper lines seem to be the A12 and A13 the boards see:
+    Shadow Warriors' decoder takes the tile maps of two layers from pages
+    that differ only in pin 12. Pages that no board uses give code 3 on some
+    decoders and code 15 on others, where the MOD 1 board then answers. The
+    decoders of Big Karnak, Splash, Iron Balls and Xor World give them code
+    12 with pin 12 high, the second half of the MOD 7 board's area 1.
 
     The device installs the parts of the CPU board and leaves the codes of
     the boards on the bus to the driver.

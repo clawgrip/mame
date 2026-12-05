@@ -46,9 +46,9 @@ protected:
 
 private:
 	u8 decode(offs_t address, bool write, u8 latch) const ATTR_COLD;
-	unsigned views() const ATTR_COLD;
-	unsigned view_index(u8 latch) const;
-	u8 view_latch(unsigned index) const ATTR_COLD;
+	u32 views() const ATTR_COLD;
+	u32 view_index(u8 latch) const;
+	u8 view_latch(u32 index) const ATTR_COLD;
 
 	required_region_ptr<u8> m_prom;
 	memory_view m_view;

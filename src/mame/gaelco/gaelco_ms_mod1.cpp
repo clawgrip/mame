@@ -159,7 +159,7 @@ void gaelco_ms_mod1_device_base::device_start()
 	u8 const strobes = m_rom_a15_output ? 0x7f : 0xff;
 
 	// one view for each value of the bank bit, built from the PROM in 2 KB pages
-	for (unsigned bank = 0; bank < 2; bank++)
+	for (u32 bank = 0; bank < 2; bank++)
 	{
 		for (offs_t start = 0x0000; start < 0x10000; start += 0x800)
 		{

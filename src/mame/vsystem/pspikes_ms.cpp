@@ -162,7 +162,7 @@ void pspikes_ms_state::mod6_install(address_space_installer &space, offs_t start
 		break;
 
 	case 0xc: // line scroll RAM, tile bank and Y scroll
-		space.install_ram(start, end, m_scrollram.target());
+		space.install_ram(start, start + 0xfff, m_scrollram.target());
 		space.install_write_handler(start + 0x200, start + 0x201, write16s_delegate(*this, FUNC(pspikes_ms_state::gfxbank_scrolly_w)));
 		break;
 
@@ -264,7 +264,7 @@ void pspikes_ms_state::pspikesm(machine_config &config)
 	m_mod51->set_timing(m_mod21);
 	m_mod51->set_position_correction(-4, 6); // see the TODO
 	m_mod51->set_list(256, 0x400, true);
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(pspikes_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4);

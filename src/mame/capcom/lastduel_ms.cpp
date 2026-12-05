@@ -185,7 +185,7 @@ void lastduel_ms_state::mod6_install(address_space_installer &space, offs_t star
 	case 0xc: // foreground and background MOD 4 boards, their scroll registers at 0x800
 	case 0xd:
 	{
-		unsigned const which = select - 0xc;
+		u8 const which = select - 0xc;
 		space.install_readwrite_handler(start, start + 0x3ff,
 				read8sm_delegate(*m_mod4[which], FUNC(gaelco_ms_mod4_device::vram8_r)), write8sm_delegate(*m_mod4[which], FUNC(gaelco_ms_mod4_device::vram8_w)));
 		space.install_write_handler(start + 0x800, start + 0x803,
@@ -305,7 +305,7 @@ void lastduel_ms_state::lastduelm(machine_config &config)
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
 	m_mod51->set_position_correction(-16, -1); // see the TODO
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(lastduel_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4[0]);

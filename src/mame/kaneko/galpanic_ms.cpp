@@ -112,8 +112,8 @@ void galspanic_ms_state::mod6_install(address_space_installer &space, offs_t sta
 	switch (select)
 	{
 	case 0x8: // palette
-		space.install_rom(start, end, m_paletteram.target());
-		space.install_write_handler(start, end, write16s_delegate(*m_palette, FUNC(palette_device::write16)));
+		space.install_rom(start, start + 0xfff, m_paletteram.target());
+		space.install_write_handler(start, start + 0xfff, write16s_delegate(*m_palette, FUNC(palette_device::write16)));
 		break;
 
 	case 0x9: // MOD 51 sprite list
@@ -309,7 +309,7 @@ void galspanic_ms_state::newquiz(machine_config &config)
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_moda);
 	m_mod51->set_list(256, 0x400, true);
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(galspanic_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4);

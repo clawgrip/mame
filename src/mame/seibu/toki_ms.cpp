@@ -323,7 +323,7 @@ void toki_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &
 
 uint32_t toki_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(m_mod7->sprite_bitmap(cliprect), cliprect, *m_gfxdecode->gfx(0));
 	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 
 	return 0;
@@ -357,10 +357,10 @@ void toki_ms_state::mod6_install(address_space_installer &space, offs_t start, o
 	case 0xb: // MOD 7 RAM: second background and text layers, first background layer; pin 12 is A12
 	case 0xc:
 	{
-		unsigned const area = select - 0xb;
+		u8 const area = select - 0xb;
 		offs_t const base = BIT(lines, 0) << 11;
 		space.install_readwrite_handler(start, end,
-				read16sm_delegate(*this, [this, area, base] (offs_t offset) { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
+				read16sm_delegate(*this, [this, area, base] (offs_t offset) -> u16 { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
 				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { m_mod7->write_ram(area, base | offset, data, mem_mask); }, "mod7_ram_w"));
 		break;
 	}
@@ -488,7 +488,7 @@ void toki_ms_state::tokim(machine_config &config)
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(toki_ms_state::sprite_cb));
 
 	// sound hardware

@@ -82,7 +82,7 @@ private:
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void main_program_map(address_map &map) ATTR_COLD;
-	void install_mod4(address_space_installer &space, offs_t start, offs_t vram, offs_t scroll, unsigned which) ATTR_COLD;
+	void install_mod4(address_space_installer &space, offs_t start, offs_t vram, offs_t scroll, u8 which) ATTR_COLD;
 	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
@@ -132,7 +132,7 @@ void bloodbro_ms_state::main_program_map(address_map &map)
 	map(0x0c0100, 0x0c0101).nopw(); // ??? written once
 }
 
-void bloodbro_ms_state::install_mod4(address_space_installer &space, offs_t start, offs_t vram, offs_t scroll, unsigned which)
+void bloodbro_ms_state::install_mod4(address_space_installer &space, offs_t start, offs_t vram, offs_t scroll, u8 which)
 {
 	gaelco_ms_mod4_device &board = (which < 2) ? *m_mod4[which] : *m_mod4_tx;
 	space.install_readwrite_handler(start + vram, start + vram + 0x7ff,
@@ -292,7 +292,7 @@ void bloodbro_ms_state::bloodbrom(machine_config &config)
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
 	m_mod51->set_list(256, 0x400, true);
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(bloodbro_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4[0]);

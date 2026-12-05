@@ -26,7 +26,7 @@ protected:
 	virtual void device_start() override ATTR_COLD;
 
 private:
-	bool term(unsigned row, u32 levels) const { return ((levels & m_high[row]) == m_high[row]) && ((~levels & m_low[row]) == m_low[row]); }
+	bool term(u8 row, u32 levels) const { return ((levels & m_high[row]) == m_high[row]) && ((~levels & m_low[row]) == m_low[row]); }
 	u32 levels(u32 inputs) const;
 	void clock_registers(u32 inputs);
 

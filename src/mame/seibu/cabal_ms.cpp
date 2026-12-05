@@ -160,7 +160,7 @@ void cabal_ms_state::mod6_install(address_space_installer &space, offs_t start, 
 	case 0xb: // text and background MOD 4 boards, their scroll registers at 0x800
 	case 0xc:
 	{
-		unsigned const which = (select == 0xb) ? 1 : 0;
+		u8 const which = (select == 0xb) ? 1 : 0;
 		gaelco_ms_mod4_device &board = which ? *m_mod4_tx : *m_mod4_bg;
 		space.install_readwrite_handler(start, start + 0x7ff,
 				read16sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram_r)), write16s_delegate(board, FUNC(gaelco_ms_mod4_device::vram_w)));
@@ -285,7 +285,7 @@ void cabal_ms_state::cabalm(machine_config &config)
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
 	m_mod51->set_list(256, 0, false);
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(cabal_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4_bg);

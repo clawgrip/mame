@@ -38,6 +38,7 @@
 #include "emu.h"
 
 #include "gaelco_ms_mod51.h"
+#include "gaelco_ms_mod61.h"
 #include "gaelco_ms_mod7.h"
 #include "gaelco_ms_mod8.h"
 #include "gaelco_ms_mod9.h"
@@ -58,10 +59,12 @@ public:
 		m_maincpu(*this, "maincpu"),
 		m_gfxdecode(*this, "gfxdecode"),
 		m_mod51(*this, "mod51"),
+		m_mod6(*this, "mod6"),
 		m_mod7(*this, "mod7"),
 		m_mod8(*this, "mod8"),
 		m_mod9(*this, "mod9"),
-		m_spriteram(*this, "spriteram")
+		m_program_ram(*this, "program_ram", 0x20000, ENDIANNESS_BIG),
+		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
 	{ }
 
 	void ironballm(machine_config &config) ATTR_COLD;
@@ -70,10 +73,12 @@ private:
 	required_device<cpu_device> m_maincpu;
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<gaelco_ms_mod8_device> m_mod8;
 	required_device<gaelco_ms_mod9_device> m_mod9;
-	required_shared_ptr<u16> m_spriteram;
+	memory_share_creator<u16> m_program_ram;
+	memory_share_creator<u16> m_spriteram;
 
 	u8 sprite_byte(offs_t offset) const;
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
@@ -81,7 +86,7 @@ private:
 	u32 ic9_cage(bool sprite, u8, u32) { return sprite ? ((1U << 15) | (1U << 18)) : 0; }
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
-	void main_map(address_map &map) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
 
@@ -102,25 +107,52 @@ void ironball_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bo
 
 u32 ironball_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(m_mod7->sprite_bitmap(cliprect), cliprect, *m_gfxdecode->gfx(0));
 	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
 
 	return 0;
 }
 
 
-void ironball_ms_state::main_map(address_map &map)
+void ironball_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	map(0x000000, 0x01ffff).rom();
-	map(0x040000, 0x05ffff).ram(); // the program copies itself here
-	map(0x080000, 0x081fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<0>), FUNC(gaelco_ms_mod7_device::ram_w<0>));
-	map(0x090000, 0x091fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>));
-	map(0x0a0000, 0x0a1fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<2>), FUNC(gaelco_ms_mod7_device::ram_w<2>));
-	map(0x0c0000, 0x0c000f).rw(m_mod7, FUNC(gaelco_ms_mod7_device::regs_r), FUNC(gaelco_ms_mod7_device::regs_w));
-	map(0x100000, 0x1007ff).ram().share(m_spriteram);
-	map(0x200000, 0x200fff).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_r), FUNC(gaelco_ms_mod9_device_base::palette_w));
-	map(0x400000, 0x40000f).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_r), FUNC(gaelco_ms_mod9_device_base::io16_w));
-	map(0xff0000, 0xffffff).ram();
+	switch (select)
+	{
+	case 0x6: // program RAM sockets, A16 and A17 from the decoder; their size is unknown, 128 KB holds the copy
+		space.install_ram(start, end, &m_program_ram[((BIT(lines, 0) << 16) | (start & 0xffff)) >> 1]);
+		break;
+
+	case 0x8: // MOD 9/2 palette
+		space.install_readwrite_handler(start, start + 0xfff,
+				read16sm_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_r)), write16s_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_w)));
+		break;
+
+	case 0x9: // MOD 51 sprite list
+		space.install_ram(start, start + 0x7ff, m_spriteram.target());
+		break;
+
+	case 0xa: // MOD 7 registers
+		space.install_readwrite_handler(start, start + 0x00f,
+				read16sm_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_r)), write16s_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_w)));
+		break;
+
+	case 0xb: // MOD 7 RAM areas 0-2, pin 12 is A12; pages that no board uses get area 1 with pin 12 high
+	case 0xc:
+	case 0xd:
+	{
+		u8 const area = select - 0xb;
+		offs_t const base = BIT(lines, 0) << 11;
+		space.install_readwrite_handler(start, end,
+				read16sm_delegate(*this, [this, area, base] (offs_t offset) -> u16 { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
+				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { m_mod7->write_ram(area, base | offset, data, mem_mask); }, "mod7_ram_w"));
+		break;
+	}
+
+	case 0xf: // MOD 9/2, A1-A3
+		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
+				read16sm_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_r)), write16s_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_w)));
+		break;
+	}
 }
 
 
@@ -195,7 +227,12 @@ GFXDECODE_END
 void ironball_ms_state::ironballm(machine_config &config)
 {
 	M68000(config, m_maincpu, 24_MHz_XTAL / 2); // divider not verified
-	m_maincpu->set_addrmap(AS_PROGRAM, &ironball_ms_state::main_map);
+
+	GAELCO_MS_MOD61_DECODER(config, m_mod6);
+	m_mod6->set_space(m_maincpu, AS_PROGRAM);
+	m_mod6->set_rom("maincpu");
+	m_mod6->set_eproms(5, 0x00000, 0x20000);
+	m_mod6->set_install_callback(FUNC(ironball_ms_state::mod6_install));
 
 	screen_device &screen(SCREEN(config, "screen"));
 	screen.set_raw(28_MHz_XTAL / 4, 464, 0, 384, 264, 0, 240);
@@ -225,7 +262,7 @@ void ironball_ms_state::ironballm(machine_config &config)
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod9);
 	m_mod51->set_list(256, 0x400, true);
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(ironball_ms_state::sprite_cb));
 }
 
@@ -234,6 +271,9 @@ ROM_START( ironballm )
 	ROM_REGION( 0x20000, "maincpu", 0 ) // on the MOD 6-ESP board
 	ROM_LOAD16_BYTE( "mod_6_esp_iron_even_27c512.bin", 0x00000, 0x10000, CRC(99342bf4) SHA1(76f10fb76cb0e22a9a99a3a050f27c4f098e79d9) )
 	ROM_LOAD16_BYTE( "mod_6_esp_iron_odd_27c512.bin",  0x00001, 0x10000, CRC(40869935) SHA1(6006af6cddd40d7d1348894332cadd884caa15de) )
+
+	ROM_REGION( 0x117, "mod6", 0 ) // on the MOD 6-ESP board, address decoder
+	ROM_LOAD( "mod_6_esp_06fl_gal16v8.bin", 0x000, 0x117, BAD_DUMP CRC(dd63a537) SHA1(1a494659860495122aee4169e96764c189c1778c) ) // Bruteforced, but tested and OK
 
 	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on the MOD 7/4 board
 	ROM_LOAD( "mod_7-4_71fa_gal20v8.ic7",     0x000, 0x157, NO_DUMP )
@@ -339,7 +379,6 @@ ROM_START( ironballm )
 	ROM_LOAD( "mod_9-2_system_2_9250_gal20v8.ic18", 0x000, 0x157, BAD_DUMP CRC(d123dec1) SHA1(e68b91467924d3f94aa0495feeeeeee273a8b443) ) // not dumped, assumed to be the same as Splash's 9250
 
 	ROM_REGION( 0x117, "plds", 0 )
-	ROM_LOAD( "mod_6_esp_06fl_gal16v8.bin",         0x000, 0x117, BAD_DUMP CRC(dd63a537) SHA1(1a494659860495122aee4169e96764c189c1778c) ) // Bruteforced, but tested and OK
 	ROM_LOAD( "mod_6_esp_16fl_gal16v8.bin",         0x000, 0x117, BAD_DUMP CRC(fe9294d1) SHA1(e64539a5e661acc21fe040a1a478a63ea9bf7ab8) ) // not dumped, assumed to be the same as World Rally's 16FL
 	ROM_LOAD( "mod_51-3_503_gal16v8.ic46",          0x000, 0x117, BAD_DUMP CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) ) // not dumped, assumed to be the same as the other boards' 503
 	ROM_LOAD( "mod_9-2_system_2_9150_gal16v8.ic42", 0x000, 0x117, NO_DUMP )

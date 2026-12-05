@@ -100,7 +100,7 @@ u16 gaelco_ms_mod21_device::entries(offs_t base) const
 void gaelco_ms_mod21_device::low_run(offs_t base, u16 entries, u8 bit, u16 &start, u16 &end) const
 {
 	// a single run of entries with the bit low, which can wrap around the end
-	unsigned runs = 0;
+	u32 runs = 0;
 	start = end = 0;
 	for (u16 i = 0; i < entries; i++)
 	{

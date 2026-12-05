@@ -102,7 +102,7 @@ private:
 
 	void fg_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	void tx_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
-	template <unsigned Which> void scroll_w(offs_t offset, u16 data, u16 mem_mask = ~0);
+	template <u32 Which> void scroll_w(offs_t offset, u16 data, u16 mem_mask = ~0);
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
@@ -132,7 +132,7 @@ void twincobr_ms_state::tx_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
 	color = data >> 11;
 }
 
-template <unsigned Which>
+template <u32 Which>
 void twincobr_ms_state::scroll_w(offs_t offset, u16 data, u16 mem_mask)
 {
 	u16 const old = m_scroll[Which][offset];
@@ -180,7 +180,7 @@ void twincobr_ms_state::install_mod4(address_space_installer &space, offs_t star
 	// 8 KB tile map, the decoder gives the board its A12
 	offs_t const base = BIT(lines, 0) << 11;
 	space.install_readwrite_handler(start, end,
-			read16sm_delegate(*this, [&board, base] (offs_t offset) { return board.vram_r(base | offset); }, "vram_r"),
+			read16sm_delegate(*this, [&board, base] (offs_t offset) -> u16 { return board.vram_r(base | offset); }, "vram_r"),
 			write16s_delegate(*this, [&board, base] (offs_t offset, u16 data, u16 mem_mask) { board.vram_w(base | offset, data, mem_mask); }, "vram_w"));
 }
 
@@ -317,7 +317,7 @@ void twincobr_ms_state::twincobrm(machine_config &config)
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
 	m_mod51->set_position_correction(5, -1); // see the TODO
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(twincobr_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4[0]);

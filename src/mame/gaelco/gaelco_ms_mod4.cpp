@@ -117,7 +117,7 @@ void gaelco_ms_mod4_device::device_start()
 	if (m_tile_size == 16)
 	{
 		// put the 8x8 quarters of each tile together, as the EPROM address wiring does
-		unsigned const low_bits = m_half_line - 3;
+		u8 const low_bits = m_half_line - 3;
 		m_tiles = std::make_unique<u8[]>(length);
 		for (offs_t i = 0; i < length; i++)
 		{
@@ -132,9 +132,9 @@ void gaelco_ms_mod4_device::device_start()
 	gfx_layout layout{};
 	layout.width = layout.height = m_tile_size;
 	layout.planes = m_planes;
-	for (unsigned plane = 0; plane < m_planes; plane++)
+	for (u32 plane = 0; plane < m_planes; plane++)
 		layout.planeoffset[plane] = plane * 8;
-	for (unsigned i = 0; i < m_tile_size; i++)
+	for (u32 i = 0; i < m_tile_size; i++)
 	{
 		// the right half of a 16x16 tile follows the 16 rows of the left half
 		layout.xoffset[i] = (i & 7) + (i >> 3) * 16 * 8 * m_planes;

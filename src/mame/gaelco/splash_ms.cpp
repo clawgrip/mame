@@ -29,6 +29,7 @@
 
 #include "emu.h"
 #include "gaelco_ms_mod51.h"
+#include "gaelco_ms_mod61.h"
 #include "gaelco_ms_mod7.h"
 #include "gaelco_ms_mod8.h"
 #include "gaelco_ms_mod9.h"
@@ -48,11 +49,12 @@ public:
 		m_screen(*this, "screen"),
 		m_gfxdecode(*this, "gfxdecode"),
 		m_mod51(*this, "mod51"),
+		m_mod6(*this, "mod6"),
 		m_mod7(*this, "mod7"),
 		m_mod8(*this, "mod8"),
 		m_mod9(*this, "mod9"),
 		m_bitmapram(*this, "bitmapram", 0x20000, ENDIANNESS_LITTLE),
-		m_spriteram(*this, "spriteram"),
+		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG),
 		m_bgdata(*this, "subcpu"),
 		m_subram(*this, "subram"),
 		m_subrom(*this, "subrom")
@@ -68,11 +70,12 @@ private:
 
 	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
+	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<gaelco_ms_mod8_device> m_mod8;
 	required_device<gaelco_ms_mod9_device> m_mod9;
 	memory_share_creator<uint8_t> m_bitmapram;
-	required_shared_ptr<uint16_t> m_spriteram;
+	memory_share_creator<u16> m_spriteram;
 	required_region_ptr<uint8_t> m_bgdata;
 	required_memory_bank m_subram;
 	required_memory_bank m_subrom;
@@ -90,7 +93,7 @@ private:
 	u32 ic9_cage(bool sprite, u8 color, u32) { return sprite ? ((1U << 15) | (BIT(color, 3) ? 0 : (1U << 18))) : 0; }
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
-	void splashms_map(address_map &map) ATTR_COLD;
+	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 	void sub_map(address_map &map) ATTR_COLD;
 	void sub_portmap(address_map &map) ATTR_COLD;
 
@@ -155,33 +158,50 @@ uint32_t splashms_state::screen_update(screen_device &screen, bitmap_ind16 &bitm
 			dst[x] = m_bitmapram[(y * 512) + x] + 0x100;
 	}
 
-	m_mod51->draw(m_mod7->sprite_bitmap(screen, cliprect), cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(m_mod7->sprite_bitmap(cliprect), cliprect, *m_gfxdecode->gfx(0));
 	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase(), &m_background);
 
 	return 0;
 }
 
-void splashms_state::splashms_map(address_map &map)
+void splashms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	map(0x000000, 0x03ffff).rom(); // writes to 0x030000 on startup
+	switch (select)
+	{
+	case 0x8: // MOD 9/2 palette
+		space.install_readwrite_handler(start, start + 0xfff,
+				read16sm_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_r)), write16s_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_w)));
+		break;
 
-	map(0x080000, 0x081fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<0>), FUNC(gaelco_ms_mod7_device::ram_w<0>));
+	case 0x9: // MOD 51 sprite list
+		space.install_ram(start, start + 0x7ff, m_spriteram.target());
+		break;
 
-	map(0x08e000, 0x08ffff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>)); // mirror needed for paint dripping in attract
-	map(0x090000, 0x091fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>));
+	case 0xa: // MOD 7 registers
+		space.install_readwrite_handler(start, start + 0x00f,
+				read16sm_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_r)), write16s_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_w)));
+		break;
 
-	map(0x0a0000, 0x0a1fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<2>), FUNC(gaelco_ms_mod7_device::ram_w<2>)); // the background layer, whose EPROM sockets are empty
+	// MOD 7 RAM areas 0-2, pin 12 is A12; pages that no board uses get area 1 with pin 12 high, which the paint
+	// dripping of the demo writes at 0x8f000
+	case 0xb:
+	case 0xc:
+	case 0xd:
+	{
+		u8 const area = select - 0xb;
+		offs_t const base = BIT(lines, 0) << 11;
+		space.install_readwrite_handler(start, end,
+				read16sm_delegate(*this, [this, area, base] (offs_t offset) -> u16 { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
+				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { m_mod7->write_ram(area, base | offset, data, mem_mask); }, "mod7_ram_w"));
+		break;
+	}
 
-	map(0x0c0000, 0x0c000f).rw(m_mod7, FUNC(gaelco_ms_mod7_device::regs_r), FUNC(gaelco_ms_mod7_device::regs_w));
-
-	map(0x100000, 0x1007ff).ram().share("spriteram");
-
-	map(0x200000, 0x200fff).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_r), FUNC(gaelco_ms_mod9_device_base::palette_w));
-
-	map(0x400000, 0x40000f).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_r), FUNC(gaelco_ms_mod9_device_base::io16_w));
-	map(0x400004, 0x400005).w(FUNC(splashms_state::to_subcpu_0x400004_w));
-
-	map(0xff0000, 0xffffff).ram();
+	case 0xf: // MOD 9/2, A1-A3, and the command latch of the COMP MOD-C board at A1-A3 = 2
+		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
+				read16sm_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_r)), write16s_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_w)));
+		space.install_write_handler(start + 0x004, start + 0x005, 0, 0xff0, 0, write16s_delegate(*this, FUNC(splashms_state::to_subcpu_0x400004_w)));
+		break;
+	}
 }
 
 void splashms_state::sub_portmap(address_map &map)
@@ -281,7 +301,12 @@ void splashms_state::splashm(machine_config &config)
 {
 	// basic machine hardware
 	M68000(config, m_maincpu, 20_MHz_XTAL / 2); // divider not verified
-	m_maincpu->set_addrmap(AS_PROGRAM, &splashms_state::splashms_map);
+
+	GAELCO_MS_MOD61_DECODER(config, m_mod6);
+	m_mod6->set_space(m_maincpu, AS_PROGRAM);
+	m_mod6->set_rom("maincpu");
+	m_mod6->set_eproms(5, 0x00000, 0x40000);
+	m_mod6->set_install_callback(FUNC(splashms_state::mod6_install));
 
 	Z80(config, m_subcpu, 12_MHz_XTAL / 2); // divider not verified
 	m_subcpu->set_addrmap(AS_PROGRAM, &splashms_state::sub_map);
@@ -316,7 +341,7 @@ void splashms_state::splashm(machine_config &config)
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod9);
 	m_mod51->set_list(128, 0x200, true);
-	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
+	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(splashms_state::sprite_cb));
 }
 
@@ -325,6 +350,9 @@ ROM_START( splashm )
 	ROM_REGION( 0x40000, "maincpu", 0 ) // on the MOD 6/1 board
 	ROM_LOAD16_BYTE( "cpu1_6-1_sp_608a.ic8",  0x00001, 0x20000, CRC(befdbaf0) SHA1(94efdeec1e1311317ffd0fe3d5fdbb02e151b985) )
 	ROM_LOAD16_BYTE( "cpu1_6-1_sp_617a.ic17", 0x00000, 0x20000, CRC(080edb2b) SHA1(6104345bc72cd20051d66c04b97c9a365a88ec3f) )
+
+	ROM_REGION( 0x117, "mod6", 0 ) // on the MOD 6/1 board, address decoder
+	ROM_LOAD( "cpu1_6-1_6fl_gal16v8as.ic7", 0x000, 0x117, CRC(b80b8485) SHA1(ea7f6312877cef31c93a8e02270565bd511f4aaa) )
 
 	ROM_REGION( 0x400000, "subcpu", ROMREGION_ERASE00 ) // on the COMP MOD-C board
 	ROM_LOAD( "cpu2_c_sp_c2.ic2", 0x000000, 0x080000, CRC(3a0be09f) SHA1(83abc10ff2c810c8451f583700f140f569e5b6ee) )
@@ -379,7 +407,6 @@ ROM_START( splashm )
 	ROM_LOAD( "5-1_5250_gal16v8as.ic8",      0x000, 0x117, CRC(f3d686c9) SHA1(6bc1bd40f49663e776c0d40b2f146338a2057097) )
 	ROM_LOAD( "51-3_503_gal16v8.ic46",       0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
 	ROM_LOAD( "cpu1_6-1_605_gal16v8as.ic13", 0x000, 0x117, CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) )
-	ROM_LOAD( "cpu1_6-1_6fl_gal16v8as.ic7",  0x000, 0x117, CRC(b80b8485) SHA1(ea7f6312877cef31c93a8e02270565bd511f4aaa) )
 	ROM_LOAD( "cpu2_c_c50_gal16v8as.ic10",   0x000, 0x117, CRC(0ebc7cd7) SHA1(95f0cba1f588920634b5f09b85197474201d9aed) )
 	ROM_LOAD( "snd_9-2_9150_gal16v8as.ic42", 0x000, 0x117, NO_DUMP )
 ROM_END
@@ -388,6 +415,9 @@ ROM_START( splashma )
 	ROM_REGION( 0x40000, "maincpu", 0 ) // on the MOD 6/1 board
 	ROM_LOAD16_BYTE( "sp_608_27c010.bin", 0x00001, 0x20000, CRC(5367f36f) SHA1(fa42b4571bb14ce2f2adc681f1141fcffc9de757) )
 	ROM_LOAD16_BYTE( "sp_617_27c010.bin", 0x00000, 0x20000, CRC(754c2d1a) SHA1(7f9417ad3009e7d2c4e9df618b24fd87a4233cbd) )
+
+	ROM_REGION( 0x117, "mod6", 0 ) // on the MOD 6/1 board, address decoder
+	ROM_LOAD( "cpu1_6-1_6fl_gal16v8as.ic7", 0x000, 0x117, CRC(b80b8485) SHA1(ea7f6312877cef31c93a8e02270565bd511f4aaa) )
 
 	ROM_REGION( 0x400000, "subcpu", ROMREGION_ERASE00 ) // on the COMP MOD-C board
 	ROM_LOAD( "sp_c2_20f4_27c4001.bin", 0x000000, 0x080000, CRC(3a0be09f) SHA1(83abc10ff2c810c8451f583700f140f569e5b6ee) )
@@ -442,7 +472,6 @@ ROM_START( splashma )
 	ROM_LOAD( "5-1_5250_gal16v8as.ic8",      0x000, 0x117, CRC(f3d686c9) SHA1(6bc1bd40f49663e776c0d40b2f146338a2057097) )
 	ROM_LOAD( "51-3_503_gal16v8.ic46",       0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
 	ROM_LOAD( "cpu1_6-1_605_gal16v8as.ic13", 0x000, 0x117, CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) )
-	ROM_LOAD( "cpu1_6-1_6fl_gal16v8as.ic7",  0x000, 0x117, CRC(b80b8485) SHA1(ea7f6312877cef31c93a8e02270565bd511f4aaa) )
 	ROM_LOAD( "cpu2_c_c50_gal16v8as.ic10",   0x000, 0x117, CRC(0ebc7cd7) SHA1(95f0cba1f588920634b5f09b85197474201d9aed) )
 	ROM_LOAD( "snd_9-2_9150_gal16v8as.ic42", 0x000, 0x117, NO_DUMP )
 ROM_END
