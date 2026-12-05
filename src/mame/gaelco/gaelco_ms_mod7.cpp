@@ -21,11 +21,21 @@
                     A15-A17
     IC55 (GAL16V8)  EPROM address lines A13 and A14, flip X and flip Y
     IC54 (GAL20V8)  colour and priority
-    IC9 (GAL16V8)   mixes the layers
+    IC9 (GAL16V8)   mixes the layers and the sprites
 
     The low byte of the code word goes straight to EPROM address lines
     A3-A10. The layers that have no use for the fifth colour line and the
     priority line keep them high.
+
+    On the SYSTEM 2 cages IC9 takes the pen of layer 0 and its priority line,
+    whether layer 1 is transparent, and from the sprite board whether there
+    is a sprite pixel and its priority line. From the top: layer 1; the pens
+    of layer 0 that IC9 shows over the sprites whose priority line is high,
+    only in the tiles with the priority line (1-7 on Big Karnak, 8-15 on
+    Splash and World Rally); the sprites; layer 0 where its pen isn't 0;
+    layer 2. The drivers say which sprites have the priority line. The cages
+    with a MOD 21/1 board program IC9 for other lines, and their drivers keep
+    their own order of the layers and palette bases.
 
     Registers 0-1, 2-3 and 6-7 hold the X and Y scroll of the layers, which
     the counters run against. On Toki bit 0 of register 4 swaps the 16x16
@@ -41,8 +51,7 @@
     positions: IC7, IC9, IC44, IC54, IC55 and IC59.
 
     TODO:
-    - the layer mixer: the pens that each layer shows over the other ones
-      and the sprites, and its palette
+    - the layer mixer of the cages with a MOD 21/1 board
     - the horizontal positions in the cages with a MOD 21/1 board, which the
       drivers correct
     - what the other registers do
@@ -88,6 +97,7 @@ gaelco_ms_mod7_device::gaelco_ms_mod7_device(const machine_config &mconfig, cons
 	m_code_line(0),
 	m_attr_line(0),
 	m_ram_line(-1),
+	m_sprite_mixer(false),
 	m_scroll_y(0),
 	m_regs{ }
 {
@@ -100,6 +110,8 @@ void gaelco_ms_mod7_device::device_start()
 
 	start_ram();
 	start_formats();
+	if (m_sprite_mixer)
+		start_mixer();
 
 	// the map pixel and line at the first visible ones when the registers hold 0
 	constexpr s8 LAYER_X[] = { -16, -18, -14 };
@@ -170,9 +182,13 @@ void gaelco_ms_mod7_device::start_ram()
 			l.tile[word | m_code_line] = l.tile[word | m_attr_line] = tile;
 		}
 
+		// the tiles of each value of the priority line are a group
 		l.tilemap = &machine().tilemap().create(*m_mod8, get_info[i], TILEMAP_SCAN_ROWS, 8 << size, 8 << size, columns, rows);
 		if (l.transparent_pen >= 0)
-			l.tilemap->set_transparent_pen(l.transparent_pen);
+		{
+			for (unsigned group = 0; group < 2; group++)
+				l.tilemap->map_pen_to_layer(group, l.transparent_pen, TILEMAP_PIXEL_TRANSPARENT);
+		}
 	}
 }
 
@@ -216,6 +232,26 @@ void gaelco_ms_mod7_device::start_formats()
 	}
 }
 
+void gaelco_ms_mod7_device::start_mixer()
+{
+	// the pen of layer 0 on pins 2-5 (bit 3 on pin 2), layer 1 not transparent on pin 6 and the priority line of layer 0 on
+	// pin 7; the sprite board pulls pin 15 low for a sprite pixel and gives its priority line on pin 18; pin 12 low shows
+	// layer 0. Pin 16 stays high: Big Karnak's IC9 drives it, Splash's needs it high to show layers 0 and 2
+	gaelco_ms_gal const ic9(gaelco_ms_gal::type::GAL16V8_COMPLEX, &m_plds[0x200], 0x117, (make_bitmask<u32>(8) << 12) & ~u32((1 << 15) | (1 << 18)), tag());
+
+	for (u32 priority = 0; priority < 2; priority++)
+	{
+		for (u32 pen = 0; pen < 16; pen++)
+		{
+			u32 const inputs = (bitswap<4>(pen, 0, 1, 2, 3) << 2) | (priority << 7) | (1 << 16);
+			bool const shown = !BIT(ic9.pins(inputs | (1 << 15)), 12);
+			bool const over_sprites = !BIT(ic9.pins(inputs | (1 << 18)), 12);
+			m_layer[0].tilemap->map_pen_to_layer(priority, pen,
+					(shown ? TILEMAP_PIXEL_LAYER0 : TILEMAP_PIXEL_TRANSPARENT) | (over_sprites ? TILEMAP_PIXEL_LAYER1 : 0));
+		}
+	}
+}
+
 
 template <unsigned Layer>
 TILE_GET_INFO_MEMBER(gaelco_ms_mod7_device::get_tile_info)
@@ -226,7 +262,7 @@ TILE_GET_INFO_MEMBER(gaelco_ms_mod7_device::get_tile_info)
 	u32 const lines = l.code[code >> 8] ^ l.attr_low[attr & 0xff] ^ l.attr_high[attr >> 8];
 
 	tileinfo.set(l.gfx, m_mod8->tile((lines & LINES_ADDRESS) | ((code & 0xff) << 3)), (l.color_base >> 4) + BIT(lines, LINES_COLOR_BIT, 5), BIT(lines, LINES_FLIP_BIT, 2));
-	tileinfo.category = BIT(lines, LINES_PRIORITY_BIT);
+	tileinfo.category = tileinfo.group = BIT(lines, LINES_PRIORITY_BIT);
 }
 
 offs_t gaelco_ms_mod7_device::ram_address(unsigned area, offs_t offset) const
@@ -253,4 +289,10 @@ void gaelco_ms_mod7_device::draw(unsigned layer, screen_device &screen, bitmap_i
 	l.tilemap->set_scrollx(0, l.scroll_x - m_regs[reg]);
 	l.tilemap->set_scrolly(0, m_scroll_y - m_regs[reg + 1]);
 	l.tilemap->draw(screen, bitmap, cliprect, flags, priority);
+}
+
+void gaelco_ms_mod7_device::draw_over_sprites(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect, u8 priority)
+{
+	assert(m_sprite_mixer);
+	draw(0, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES | TILEMAP_DRAW_LAYER1, priority);
 }

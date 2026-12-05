@@ -44,18 +44,21 @@
     games do on Big Karnak, Splash and World Rally, and within 2 pixels on
     Euro League. The lower entries are drawn over the higher ones.
 
-    The line buffer keeps the pixel of the lowest entry, and a colour bit can
-    put it behind a tile layer: colour bit 3 puts the sprite in front of the
-    foreground on Shadow Warriors, and behind the background tiles with
-    attribute bit 5 on World Rally. Drivers give the priority mask of each
-    entry and draw the tile layers into the screen priority bitmap first, so
-    a sprite behind a layer also hides the higher entries there.
+    The line buffer keeps the pixel of the lowest entry, and the tilemap
+    board can put it behind a tile layer. In the SYSTEM 2 cages the priority
+    line of the sprites that IC9 of the MOD 7 board takes is colour bit 3 on
+    Splash, World Rally and Xor World, and high for every sprite on Big
+    Karnak; colour bit 3 puts the sprite in front of the foreground on Shadow
+    Warriors. Drivers give the priority mask of each entry and draw the tile
+    layers into the screen priority bitmap first, so a sprite behind a layer
+    also hides the higher entries there.
 
     TODO:
     - what drives PROM address bits 4-7
     - which attribute and colour lines are fixed on the board
     - the position constants, measured on a board
-    - which board compares the priority bit with the tile layers
+    - where the sprite priority line comes from, and which board takes it in
+      the cages with a MOD 21/1 board
 
 ***************************************************************************/
 

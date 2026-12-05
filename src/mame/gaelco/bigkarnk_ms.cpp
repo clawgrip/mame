@@ -325,6 +325,7 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
+	u32 sprite_priority(u8, u8) { return GFX_PMASK_1; } // IC9 puts the bushes and rocks over every sprite, as in the original game
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void bigkarnkm_map(address_map &map) ATTR_COLD;
@@ -366,11 +367,13 @@ void bigkarnk_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bo
 uint32_t bigkarnk_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
 	bitmap.fill(0, cliprect);
+	screen.priority().fill(0, cliprect);
 
 	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect);
 	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES);
+	m_mod7->draw_over_sprites(screen, bitmap, cliprect, 1);
 
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
 
 	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
 
@@ -475,7 +478,7 @@ void bigkarnk_ms_state::bigkarnkm(machine_config &config)
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod9);
-	m_mod7->set_layer_transparent_pen(LAYER_MIDDLE, 0);
+	m_mod7->set_sprite_mixer();
 	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
@@ -485,6 +488,7 @@ void bigkarnk_ms_state::bigkarnkm(machine_config &config)
 	m_mod51->set_list(256, 0x400, true);
 	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(bigkarnk_ms_state::sprite_cb));
+	m_mod51->set_priority_callback(FUNC(bigkarnk_ms_state::sprite_priority));
 }
 
 

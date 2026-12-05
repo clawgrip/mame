@@ -28,11 +28,11 @@
     the list of the other cages with A9 and A10 swapped.
 
     TODO:
-    - the layer priorities, taken from Splash (Modular System); what tilemap board registers 4 and 5 and
-      bit 15 of register 2 do
+    - which sprites the tilemap board's IC9 puts behind the middle layer (attribute bit 4, set with colour
+      bit 3 and on a few other sprites?); no tile has the priority line in play
+    - what tilemap board registers 4 and 5 and bit 15 of register 2 do
     - the program RAM size: the copy needs 0x40400-0x5f827
     - DIP switches 1, 2 and 8 of SW1 (debugging options of the beta?)
-    - sprite attribute bit 4, set with colour bit 3 and on a few other sprites (priority?)
 */
 
 #include "emu.h"
@@ -220,7 +220,7 @@ void ironball_ms_state::ironballm(machine_config &config)
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod9);
-	m_mod7->set_layer_transparent_pen(LAYER_MIDDLE, 0);
+	m_mod7->set_sprite_mixer();
 	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15); // the program covers the playfield with pen 0 between levels
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);

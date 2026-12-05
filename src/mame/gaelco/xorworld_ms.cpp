@@ -75,6 +75,7 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
+	u32 sprite_priority(u8 attr, u8 color) { return BIT(color, 3) ? GFX_PMASK_1 : 0; } // sprite priority line of IC9 assumed from World Rally (same MOD 5/1 GALs)
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void xorworld_ms_map(address_map &map) ATTR_COLD;
@@ -93,11 +94,15 @@ void xorworld_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bo
 
 u32 xorworld_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
+	screen.priority().fill(0, cliprect);
+
 	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect);
 	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES);
-	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
+	m_mod7->draw_over_sprites(screen, bitmap, cliprect, 1);
 
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
+
+	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
 
 	return 0;
 }
@@ -210,7 +215,7 @@ void xorworld_ms_state::xorworld_ms(machine_config &config)
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod9);
-	m_mod7->set_layer_transparent_pen(LAYER_MIDDLE, 0);
+	m_mod7->set_sprite_mixer();
 	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
@@ -220,6 +225,7 @@ void xorworld_ms_state::xorworld_ms(machine_config &config)
 	m_mod51->set_list(256, 0x400, true);
 	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(xorworld_ms_state::sprite_cb));
+	m_mod51->set_priority_callback(FUNC(xorworld_ms_state::sprite_priority));
 }
 
 // the PLDs of the MOD 7/4 board aren't dumped, contents that fit the program and the graphics
@@ -312,7 +318,7 @@ ROM_START( xorworldm )
 
 	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on MOD 7/4 board
 	ROM_LOAD( "mod_7-4_gal20v8.ic7",  0x000, 0x157, NO_DUMP )
-	ROM_LOAD( "mod_7-4_gal16v8.ic9",  0x200, 0x117, NO_DUMP )
+	ROM_LOAD( "mod_7-4_gal16v8.ic9",  0x200, 0x117, BAD_DUMP CRC(2634cce1) SHA1(e7ac65e24bae2973eb1ac914797e3b3140c267eb) ) // not dumped, assumed to be the same as Splash's 7450 and World Rally's 74FL
 	ROM_LOAD( "mod_7-4_gal20v8.ic44", 0x400, 0x157, NO_DUMP )
 	ROM_LOAD( "mod_7-4_gal20v8.ic54", 0x600, 0x157, BAD_DUMP CRC(e9ec1e9e) SHA1(90d74aa6e15a3bba93c8264baffc72545be1474f) ) // not dumped, assumed to be the same as Splash's 7250 and World Rally's 72FL
 	ROM_LOAD( "mod_7-4_gal16v8.ic55", 0x800, 0x117, NO_DUMP )
@@ -405,7 +411,7 @@ ROM_START( xorworldma )
 
 	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on MOD 7/4 board
 	ROM_LOAD( "mod_7-4_gal20v8.ic7",  0x000, 0x157, NO_DUMP )
-	ROM_LOAD( "mod_7-4_gal16v8.ic9",  0x200, 0x117, NO_DUMP )
+	ROM_LOAD( "mod_7-4_gal16v8.ic9",  0x200, 0x117, BAD_DUMP CRC(2634cce1) SHA1(e7ac65e24bae2973eb1ac914797e3b3140c267eb) ) // not dumped, assumed to be the same as Splash's 7450 and World Rally's 74FL
 	ROM_LOAD( "mod_7-4_gal20v8.ic44", 0x400, 0x157, NO_DUMP )
 	ROM_LOAD( "mod_7-4_gal20v8.ic54", 0x600, 0x157, BAD_DUMP CRC(e9ec1e9e) SHA1(90d74aa6e15a3bba93c8264baffc72545be1474f) ) // not dumped, assumed to be the same as Splash's 7250 and World Rally's 72FL
 	ROM_LOAD( "mod_7-4_gal16v8.ic55", 0x800, 0x117, NO_DUMP )

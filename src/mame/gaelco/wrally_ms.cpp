@@ -91,7 +91,7 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
-	u32 sprite_priority(u8 attr, u8 color) { return BIT(color, 3) ? GFX_PMASK_4 : 0; } // behind bg tiles with attribute bit 5
+	u32 sprite_priority(u8 attr, u8 color) { return BIT(color, 3) ? GFX_PMASK_1 : 0; } // colour bit 3 is the sprite priority line of IC9
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void okim6295_bankswitch_w(u8 data);
@@ -114,9 +114,9 @@ u32 wrally_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, 
 	screen.priority().fill(0, cliprect);
 	bitmap.fill(0, cliprect);
 
-	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect, 0, 1);
-	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_CATEGORY(0), 2);
-	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_CATEGORY(1), 4);
+	m_mod7->draw(LAYER_BACK, screen, bitmap, cliprect);
+	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES);
+	m_mod7->draw_over_sprites(screen, bitmap, cliprect, 1);
 
 	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
 
@@ -268,7 +268,7 @@ void wrally_ms_state::wrally_ms(machine_config &config)
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod9);
-	m_mod7->set_layer_transparent_pen(LAYER_MIDDLE, 0);
+	m_mod7->set_sprite_mixer();
 	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);

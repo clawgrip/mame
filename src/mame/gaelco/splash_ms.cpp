@@ -84,6 +84,7 @@ private:
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
+	u32 sprite_priority(u8 attr, u8 color) { return BIT(color, 3) ? GFX_PMASK_1 : 0; } // sprite priority line of IC9 assumed from World Rally (same MOD 5/1 GALs)
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void splashms_map(address_map &map) ATTR_COLD;
@@ -151,9 +152,11 @@ uint32_t splashms_state::screen_update(screen_device &screen, bitmap_ind16 &bitm
 		}
 	}
 
+	screen.priority().fill(0, cliprect);
 	m_mod7->draw(LAYER_MIDDLE, screen, bitmap, cliprect, TILEMAP_DRAW_ALL_CATEGORIES);
+	m_mod7->draw_over_sprites(screen, bitmap, cliprect, 1);
 
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
 
 	m_mod7->draw(LAYER_FRONT, screen, bitmap, cliprect);
 
@@ -308,7 +311,7 @@ void splashms_state::splashm(machine_config &config)
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod9);
-	m_mod7->set_layer_transparent_pen(LAYER_MIDDLE, 0);
+	m_mod7->set_sprite_mixer();
 	m_mod7->set_layer_transparent_pen(LAYER_FRONT, 15);
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
@@ -318,6 +321,7 @@ void splashms_state::splashm(machine_config &config)
 	m_mod51->set_list(128, 0x200, true);
 	m_mod51->list_r().set([this] (offs_t offset) { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(splashms_state::sprite_cb));
+	m_mod51->set_priority_callback(FUNC(splashms_state::sprite_priority));
 }
 
 

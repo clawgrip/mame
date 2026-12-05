@@ -30,6 +30,8 @@ public:
 	void set_scroll_correction(unsigned layer, int x) { m_layer[layer].scroll_x = x; }
 	void set_layer_color_base(unsigned layer, u16 base) { m_layer[layer].color_base = base; }
 	void set_layer_transparent_pen(unsigned layer, int pen) { m_layer[layer].transparent_pen = pen; }
+	// on the SYSTEM 2 cages IC9 also mixes layer 0 with the sprites, and gives its transparent pens
+	void set_sprite_mixer() { m_sprite_mixer = true; }
 
 	// the three RAM areas the CPU board selects, and the eight registers
 	template <unsigned Area> u16 ram_r(offs_t offset) { return read_ram(Area, offset); }
@@ -42,6 +44,9 @@ public:
 
 	// the tiles with the priority line active are in category 1
 	void draw(unsigned layer, screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect, u32 flags = 0, u8 priority = 0);
+	// with the sprite mixer: the pixels of layer 0 that IC9 shows over the sprites whose priority line is high, with
+	// this value in the priority bitmap
+	void draw_over_sprites(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect, u8 priority);
 
 protected:
 	// device_t implementation
@@ -71,6 +76,7 @@ private:
 
 	void start_ram() ATTR_COLD;
 	void start_formats() ATTR_COLD;
+	void start_mixer() ATTR_COLD;
 
 	required_device<gaelco_ms_mod8_device> m_mod8;
 	required_device<device_gaelco_ms_timing_interface> m_timing;
@@ -82,6 +88,7 @@ private:
 	u16 m_code_line;
 	u16 m_attr_line;
 	int m_ram_line;
+	bool m_sprite_mixer;
 	int m_scroll_y;
 
 	u16 m_regs[8];
