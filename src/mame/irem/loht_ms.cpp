@@ -102,7 +102,7 @@ void loht_ms_state::program_map(address_map &map)
 	map(0x80000, 0x803ff).lrw8(NAME([this] (offs_t offset) -> u8 { return m_mod21->green_red_r(offset ^ 1); }), NAME([this] (offs_t offset, u8 data) { m_mod21->green_red_w(offset ^ 1, data); }));
 	map(0x80400, 0x807ff).lrw8(NAME([this] (offs_t offset) -> u8 { return m_mod21->blue_r(offset ^ 1); }), NAME([this] (offs_t offset, u8 data) { m_mod21->blue_w(offset ^ 1, data); }));
 	map(0xa0000, 0xa7fff).ram();
-	map(0xaa000, 0xaa3ff).ram().share(m_spriteram);
+	map(0xaa000, 0xaa7ff).ram().share(m_spriteram);
 	map(0xd0000, 0xd3fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<0>), FUNC(gaelco_ms_mod7_device::ram_w<0>));
 	map(0xd8000, 0xdbfff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>));
 	map(0xdc000, 0xdffff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<2>), FUNC(gaelco_ms_mod7_device::ram_w<2>));

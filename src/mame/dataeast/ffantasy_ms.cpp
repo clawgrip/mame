@@ -141,7 +141,7 @@ protected:
 		m_mod6(*this, "mod6"),
 		m_screen(*this, "screen"),
 		m_gfxdecode(*this, "gfxdecode"),
-		m_spritelist(*this, "spritelist", 0x400, ENDIANNESS_BIG)
+		m_spritelist(*this, "spritelist", 0x800, ENDIANNESS_BIG)
 	{ }
 
 	required_device<cpu_device> m_maincpu;
@@ -283,7 +283,7 @@ void automat_ms_state::mod6_install(address_space_installer &space, offs_t start
 		break;
 
 	case 0x9: // MOD 51 sprite list
-		space.install_ram(start, start + 0x3ff, m_spritelist.target());
+		space.install_ram(start, start + 0x7ff, m_spritelist.target());
 		break;
 
 	case 0xa: // MOD 7/8 registers
@@ -420,7 +420,7 @@ void ffantasy_ms_state::mod6_install(address_space_installer &space, offs_t star
 		break;
 
 	case 0x9: // MOD 51 sprite list
-		space.install_ram(start, start + 0x3ff, m_spritelist.target());
+		space.install_ram(start, start + 0x7ff, m_spritelist.target());
 		break;
 
 	case 0xb: // text, front and back MOD 4 boards

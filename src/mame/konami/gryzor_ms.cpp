@@ -92,7 +92,7 @@ public:
 		m_rom(*this, "maincpu"),
 		m_ram(*this, "ram", 0x2000, ENDIANNESS_BIG),
 		m_ram2(*this, "ram2", 0x1000, ENDIANNESS_BIG),
-		m_spriteram(*this, "spriteram", 0x1000, ENDIANNESS_BIG)
+		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
 	{ }
 
 	void gryzorm(machine_config &config) ATTR_COLD;
@@ -287,9 +287,9 @@ void gryzor_ms_state::mod3_install(memory_view::memory_view_entry &view, offs_t 
 
 		case 0x65: // MOD 51 sprite board
 			if (write)
-				view.install_writeonly(start, end, &m_spriteram[0]);
+				view.install_writeonly(start, start + 0x7ff, &m_spriteram[0]);
 			else
-				view.install_rom(start, end, &m_spriteram[0]);
+				view.install_rom(start, start + 0x7ff, &m_spriteram[0]);
 			break;
 
 		case 0x6d: // MOD 4/3 board

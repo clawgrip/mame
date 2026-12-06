@@ -168,7 +168,7 @@ void badlands_ms_state::main_map(address_map &map)
 	map.unmap_value_high();
 
 	map(0x000000, 0x03ffff).rom();
-	map(0x400000, 0x4003ff).ram().share(m_spriteram);
+	map(0x400000, 0x4007ff).ram().share(m_spriteram);
 	map(0x440000, 0x440003).w(FUNC(badlands_ms_state::scroll_w));
 	map(0xfd0000, 0xfd1fff).umask16(0x00ff).rw(m_eeprom, FUNC(eeprom_parallel_28xx_device::read), FUNC(eeprom_parallel_28xx_device::write));
 	map(0xfe0000, 0xfe0001).nopw(); // watchdog in the original game

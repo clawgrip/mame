@@ -307,7 +307,7 @@ public:
 		m_mod7(*this, "mod7"),
 		m_mod8(*this, "mod8"),
 		m_mod9(*this, "mod9"),
-		m_spriteram(*this, "spriteram", 0x1000, ENDIANNESS_BIG)
+		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
 	{ }
 
 	void bigkarnkm(machine_config &config) ATTR_COLD;
@@ -344,7 +344,7 @@ void bigkarnk_ms_state::mod6_install(address_space_installer &space, offs_t star
 		break;
 
 	case 0x9: // MOD 51 sprite list
-		space.install_ram(start, start + 0xfff, m_spriteram.target());
+		space.install_ram(start, start + 0x7ff, m_spriteram.target());
 		break;
 
 	case 0xa: // MOD 7 registers

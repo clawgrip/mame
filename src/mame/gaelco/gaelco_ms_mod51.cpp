@@ -6,7 +6,8 @@
 
     Line buffer logic, a PAL (P0503), four EPROM sockets (or a MODULAR
     SYSTEM 2 MOD 5/1 ROM board on top) and an 82S129 PROM (IC10), 502 in
-    every known set. The board inverts the EPROM pixels.
+    every known set. The board inverts the EPROM pixels. Four 1K x 4 RAMs
+    (IC1, IC2, IC18, IC19) hold the sprite list: 2 KB on every board seen.
 
     The PROM decides which pixels are written into the line buffer: its
     outputs are all low for pen 15 (0 in the EPROMs) in all 16 rows.
@@ -55,6 +56,7 @@
     - what drives PROM address bits 4-7
     - which attribute and colour lines are fixed on the board
     - the position constants, measured on a board
+    - whether the list RAM repeats over the rest of the CPU board's window
 
 ***************************************************************************/
 
