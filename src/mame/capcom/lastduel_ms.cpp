@@ -405,4 +405,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 199?, lastduelm, lastduel, lastduelm, lastduelm, lastduel_ms_state, empty_init, ROT270, "bootleg (Gaelco / Ervisa)", "Last Duel (Modular System)", 0 )
+GAME( 199?, lastduelm, lastduel, lastduelm, lastduelm, lastduel_ms_state, empty_init, ROT270, "bootleg (Gaelco / Ervisa)", "Last Duel (Modular System)", MACHINE_SUPPORTS_SAVE )

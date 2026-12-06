@@ -404,4 +404,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 199?, bloodbrom,  bloodbro,  bloodbrom,  bloodbrom,  bloodbro_ms_state, empty_init,     ROT0, "bootleg (Gaelco / Ervisa)", "Blood Bros. (Modular System)", 0 )
+GAME( 199?, bloodbrom,  bloodbro,  bloodbrom,  bloodbrom,  bloodbro_ms_state, empty_init,     ROT0, "bootleg (Gaelco / Ervisa)", "Blood Bros. (Modular System)", MACHINE_SUPPORTS_SAVE )

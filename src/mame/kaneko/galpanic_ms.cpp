@@ -405,4 +405,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 1991, galpanicm, galsnew, newquiz, newquiz, galspanic_ms_state, empty_init,     ROT90, "bootleg (Kaneko / Gaelco / Ervisa)", "New Quiz (Modular System bootleg of Gals Panic)", MACHINE_IMPERFECT_SOUND )
+GAME( 1991, galpanicm, galsnew, newquiz, newquiz, galspanic_ms_state, empty_init,     ROT90, "bootleg (Kaneko / Gaelco / Ervisa)", "New Quiz (Modular System bootleg of Gals Panic)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )

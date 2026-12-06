@@ -584,4 +584,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 1991, tokim, toki, tokim, tokim, toki_ms_state, empty_init, ROT0, "bootleg", "Toki (Modular System)", MACHINE_IMPERFECT_SOUND )
+GAME( 1991, tokim, toki, tokim, tokim, toki_ms_state, empty_init, ROT0, "bootleg", "Toki (Modular System)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )

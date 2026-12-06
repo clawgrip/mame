@@ -526,5 +526,5 @@ ROM_END
 // make use of them, instead opting for their own, so which really came first?
 
 // due to this being almost an entirely different piece of code on entirely different hardware it isn't set as a clone of xorworld
-GAME( 1990, xorworldm,  0,         xorworld_ms, xorworld_ms, xorworld_ms_state, empty_init, ROT0, "Gaelco", "Xor World (Modular System, prototype, set 1)", MACHINE_IMPERFECT_SOUND )
-GAME( 1990, xorworldma, xorworldm, xorworld_ms, xorworld_ms, xorworld_ms_state, empty_init, ROT0, "Gaelco", "Xor World (Modular System, prototype, set 2)", MACHINE_IMPERFECT_SOUND )
+GAME( 1990, xorworldm,  0,         xorworld_ms, xorworld_ms, xorworld_ms_state, empty_init, ROT0, "Gaelco", "Xor World (Modular System, prototype, set 1)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
+GAME( 1990, xorworldma, xorworldm, xorworld_ms, xorworld_ms, xorworld_ms_state, empty_init, ROT0, "Gaelco", "Xor World (Modular System, prototype, set 2)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )

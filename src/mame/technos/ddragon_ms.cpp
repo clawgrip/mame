@@ -505,4 +505,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 1987, ddragonm, ddragon, ddragonm, ddragonm, ddragon_ms_state, init_ddragonm, ROT0, "bootleg (Gaelco / Ervisa)", "Double Dragon (Modular System)", MACHINE_NO_COCKTAIL )
+GAME( 1987, ddragonm, ddragon, ddragonm, ddragonm, ddragon_ms_state, init_ddragonm, ROT0, "bootleg (Gaelco / Ervisa)", "Double Dragon (Modular System)", MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )

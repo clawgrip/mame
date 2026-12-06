@@ -348,4 +348,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 199?, badlandsm, badlands, badlandsm, badlandsm, badlands_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Bad Lands (Modular System)", MACHINE_IMPERFECT_SOUND )
+GAME( 199?, badlandsm, badlands, badlandsm, badlandsm, badlands_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Bad Lands (Modular System)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )

@@ -367,4 +367,4 @@ ROM_END
 } // anonymous namespace
 
 // World Rally was originally developed using the Modular System, so this isn't a bootleg, it's the original development version
-GAME( 1992, wrallym, wrally, wrally_ms, wrally_ms, wrally_ms_state, empty_init, ROT0, "Gaelco", "World Rallye Championship (prototype on Modular System, 23 Nov 1992)", 0 ) // 23/11/1992
+GAME( 1992, wrallym, wrally, wrally_ms, wrally_ms, wrally_ms_state, empty_init, ROT0, "Gaelco", "World Rallye Championship (prototype on Modular System, 23 Nov 1992)", MACHINE_SUPPORTS_SAVE ) // 23/11/1992
