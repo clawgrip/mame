@@ -23,6 +23,9 @@
     SW1:4-6, the credits to start from SW1:7 and the difficulty from SW2:6,7. With SW1:4 on, the sound
     code of the original game also plays in the demo.
 
+    The note table of the music is tuned for a YM3812 at 3.75 MHz, so the 4 MHz of the MOD 9/2 board
+    plays it 112 cents sharp. The program keeps the M5205 in reset.
+
     TODO:
      - service mode colours are broken (probably due to being a prototype?)
      - the MOD 9/2 GAL isn't dumped: with Big Karnak's the picture is 320 pixels wide, 64 more than the
@@ -526,5 +529,5 @@ ROM_END
 // make use of them, instead opting for their own, so which really came first?
 
 // due to this being almost an entirely different piece of code on entirely different hardware it isn't set as a clone of xorworld
-GAME( 1990, xorworldm,  0,         xorworld_ms, xorworld_ms, xorworld_ms_state, empty_init, ROT0, "Gaelco", "Xor World (Modular System, prototype, set 1)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
-GAME( 1990, xorworldma, xorworldm, xorworld_ms, xorworld_ms, xorworld_ms_state, empty_init, ROT0, "Gaelco", "Xor World (Modular System, prototype, set 2)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
+GAME( 1990, xorworldm,  0,         xorworld_ms, xorworld_ms, xorworld_ms_state, empty_init, ROT0, "Gaelco", "Xor World (Modular System, prototype, set 1)", MACHINE_SUPPORTS_SAVE )
+GAME( 1990, xorworldma, xorworldm, xorworld_ms, xorworld_ms, xorworld_ms_state, empty_init, ROT0, "Gaelco", "Xor World (Modular System, prototype, set 2)", MACHINE_SUPPORTS_SAVE )
