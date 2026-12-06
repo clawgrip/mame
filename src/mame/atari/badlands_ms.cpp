@@ -14,7 +14,7 @@
     MOD 51/1 - Sprite board, has logic + 4 empty ROM sockets. Sprite ROMs are actually on the below board.
     MODULAR SYSTEM 2 MOD 5/1 - red sprite ROM board, 12 sprite ROMs populated (maximum 24 ROMs)
     MOD 4/3 - Tilemap board, has logic + 4 tilemap ROMs, long thin sub-board (C0477 SOLD) with no chips, just routing along one edge.
-    MOD 21/1 - Logic + 2 PROMs.
+    MOD 21/1 - Logic + 2 PROMs, 28 MHz XTAL.
 
     The program is the one of badlandsb with the hardware accesses moved. The playfield map is written
     straight to the MOD 4 board, in the order of the original game. Every frame the program converts
@@ -22,13 +22,19 @@
     sprite pens because the sprite board inverts the pixels. The steering wheels are replaced by
     joysticks, read through the MOD 1 board, which also keeps the playfield bank for the program.
 
+    At boot the program copies SW1 over the coin options of the original game and SW2 over most of its
+    game options, the settings the original keeps in its EEPROM.
+
+    The sound program can stop all sound until the game is reset: when two neighbouring voices of a
+    channel end in the same tick, the second one is unlinked from itself instead of from the voice
+    before it, and a later reuse of that voice can close the list into a loop the sound tick never leaves.
+
     TODO:
-    - sprite priority
-    - sound: in some races the music fades out and stays off, although the sound board gets every command
-    - what each DIP switch selects: at boot the program writes SW1 with its complement, and bits of SW2,
-      over settings of the original game (the ones its EEPROM holds); with SW1:1, 2 or 3 on the game
-      takes coins instead of free play, and SW2:8, 7 and 4 change the drones of the attract race
-    - MOD 21/1 crystal, 28 MHz as on Last Duel, whose horizontal PROM also has 450 pixel lines
+    - sprite priority: colour bit 3 is the motion object priority of the original game (clear for most
+      cars, which the original hides behind playfield pens 8-15); nothing seen on the boards uses it, the
+      MOD 4/3 has no front pen PROM like Black Tiger's background board
+    - MOD 1 CPU clock: at 4 MHz the sound program falls behind in races and overflows its 16-entry command
+      queue, from about 7 MHz (28 MHz / 4) it keeps up
 */
 
 
@@ -180,25 +186,56 @@ void badlands_ms_state::main_map(address_map &map)
 static INPUT_PORTS_START( badlandsm )
 	PORT_INCLUDE( gaelco_ms_mod1 )
 
-	PORT_START("SW1") // MOD 1 YM2203 #2 port B
-	PORT_DIPUNKNOWN_DIPLOC(0x01, 0x01, "SW1:8")
-	PORT_DIPUNKNOWN_DIPLOC(0x02, 0x02, "SW1:7")
-	PORT_DIPUNKNOWN_DIPLOC(0x04, 0x04, "SW1:6")
-	PORT_DIPUNKNOWN_DIPLOC(0x08, 0x08, "SW1:5")
-	PORT_DIPUNKNOWN_DIPLOC(0x10, 0x10, "SW1:4")
-	PORT_DIPUNKNOWN_DIPLOC(0x20, 0x20, "SW1:3")
-	PORT_DIPUNKNOWN_DIPLOC(0x40, 0x40, "SW1:2")
-	PORT_DIPUNKNOWN_DIPLOC(0x80, 0x80, "SW1:1")
+	// defaults: the factory options of the original game
 
-	PORT_START("SW2") // MOD 1 YM2203 #2 port A
-	PORT_DIPUNKNOWN_DIPLOC(0x01, 0x01, "SW2:8")
-	PORT_DIPUNKNOWN_DIPLOC(0x02, 0x02, "SW2:7")
-	PORT_DIPUNKNOWN_DIPLOC(0x04, 0x04, "SW2:6")
-	PORT_DIPUNKNOWN_DIPLOC(0x08, 0x08, "SW2:5")
-	PORT_DIPUNKNOWN_DIPLOC(0x10, 0x10, "SW2:4")
-	PORT_DIPUNKNOWN_DIPLOC(0x20, 0x20, "SW2:3")
-	PORT_DIPUNKNOWN_DIPLOC(0x40, 0x40, "SW2:2")
-	PORT_DIPUNKNOWN_DIPLOC(0x80, 0x80, "SW2:1")
+	PORT_START("SW1") // MOD 1 YM2203 #2 port B, the coin options byte of the original game
+	PORT_DIPNAME( 0x03, 0x00, DEF_STR( Coinage ) )   PORT_DIPLOCATION("SW1:8,7")
+	PORT_DIPSETTING(    0x03, DEF_STR( 4C_1C ) )
+	PORT_DIPSETTING(    0x02, DEF_STR( 3C_1C ) )
+	PORT_DIPSETTING(    0x01, DEF_STR( 2C_1C ) )
+	PORT_DIPSETTING(    0x00, DEF_STR( 1C_1C ) )
+	PORT_DIPNAME( 0x0c, 0x00, "Right Coin" )         PORT_DIPLOCATION("SW1:6,5")
+	PORT_DIPSETTING(    0x00, "*1" )
+	PORT_DIPSETTING(    0x04, "*4" )
+	PORT_DIPSETTING(    0x08, "*5" )
+	PORT_DIPSETTING(    0x0c, "*6" )
+	PORT_DIPNAME( 0x10, 0x00, "Left Coin" )          PORT_DIPLOCATION("SW1:4")
+	PORT_DIPSETTING(    0x00, "*1" )
+	PORT_DIPSETTING(    0x10, "*2" )
+	PORT_DIPNAME( 0xe0, 0x00, "Bonus Coins" )        PORT_DIPLOCATION("SW1:3,2,1")
+	PORT_DIPSETTING(    0x00, DEF_STR( None ) )
+	PORT_DIPSETTING(    0x80, "1 Each 5" )
+	PORT_DIPSETTING(    0x40, "1 Each 4" )
+	PORT_DIPSETTING(    0xa0, "1 Each 3" )
+	PORT_DIPSETTING(    0x60, "2 Each 4" )
+	PORT_DIPSETTING(    0x20, "1 Each 2" )
+	PORT_DIPSETTING(    0xc0, "None (duplicate)" )
+	PORT_DIPSETTING(    0xe0, DEF_STR( Free_Play ) )
+
+	PORT_START("SW2") // MOD 1 YM2203 #2 port A, game options of the original game
+	PORT_DIPNAME( 0x03, 0x01, DEF_STR( Difficulty ) ) PORT_DIPLOCATION("SW2:8,7")
+	PORT_DIPSETTING(    0x00, DEF_STR( Easy ) )
+	PORT_DIPSETTING(    0x01, DEF_STR( Medium ) )
+	PORT_DIPSETTING(    0x02, DEF_STR( Hard ) )
+	PORT_DIPSETTING(    0x03, DEF_STR( Hardest ) )
+	PORT_DIPNAME( 0x04, 0x04, "Auto High Score Table Reset" ) PORT_DIPLOCATION("SW2:6")
+	PORT_DIPSETTING(    0x00, DEF_STR( No ) )
+	PORT_DIPSETTING(    0x04, DEF_STR( Yes ) )
+	PORT_DIPNAME( 0x08, 0x08, "Convert Credits to Wrenches" ) PORT_DIPLOCATION("SW2:5")
+	PORT_DIPSETTING(    0x00, DEF_STR( No ) )
+	PORT_DIPSETTING(    0x08, DEF_STR( Yes ) )
+	PORT_DIPNAME( 0x10, 0x00, "Special Cost" )       PORT_DIPLOCATION("SW2:4")
+	PORT_DIPSETTING(    0x00, DEF_STR( No ) )
+	PORT_DIPSETTING(    0x10, "2 Credits to Start, 1 to Continue" )
+	PORT_DIPNAME( 0x20, 0x00, "Don't Do Drugs Screen" ) PORT_DIPLOCATION("SW2:3")
+	PORT_DIPSETTING(    0x20, DEF_STR( No ) )
+	PORT_DIPSETTING(    0x00, DEF_STR( Yes ) )
+	PORT_DIPNAME( 0x40, 0x00, "Clear High Score Table at Boot" ) PORT_DIPLOCATION("SW2:2")
+	PORT_DIPSETTING(    0x00, DEF_STR( No ) )
+	PORT_DIPSETTING(    0x40, DEF_STR( Yes ) )
+	PORT_DIPNAME( 0x80, 0x80, DEF_STR( Demo_Sounds ) ) PORT_DIPLOCATION("SW2:1")
+	PORT_DIPSETTING(    0x00, DEF_STR( Off ) )
+	PORT_DIPSETTING(    0x80, DEF_STR( On ) )
 INPUT_PORTS_END
 
 
@@ -300,7 +337,7 @@ ROM_START( badlandsm )
 	ROM_LOAD( "mod_21_1_205_82s129.ic12",      0x100, 0x100, CRC(204a7aee) SHA1(322164134aa65c37a9389024f921364a81d13e88) )
 
 	ROM_REGION( 0x1000, "plds", ROMREGION_ERASEFF )
-	ROM_LOAD( "mod-6-1_cpu_644_gal16v8.ic13", 0x000, 0x117, NO_DUMP )
+	ROM_LOAD( "mod-6-1_cpu_604_gal16v8.ic13", 0x000, 0x117, NO_DUMP )
 	ROM_LOAD( "mod-6-1_cpu_643_gal16v8.ic7",  0x000, 0x117, NO_DUMP )
 	ROM_LOAD( "mod-4-3_403_gal16v8.ic29",     0x000, 0x117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
 	ROM_LOAD( "mod-51-1_50503_pal16r6.ic46",  0x000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
@@ -311,4 +348,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 199?, badlandsm, badlands, badlandsm, badlandsm, badlands_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Bad Lands (Modular System)", MACHINE_NOT_WORKING )
+GAME( 199?, badlandsm, badlands, badlandsm, badlandsm, badlands_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Bad Lands (Modular System)", MACHINE_IMPERFECT_SOUND )
