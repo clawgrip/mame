@@ -342,7 +342,7 @@ ROM_START( badlandsm )
 	ROM_LOAD( "mod-4-3_403_gal16v8.ic29",     0x000, 0x117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
 	ROM_LOAD( "mod-51-1_50503_pal16r6.ic46",  0x000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
 	ROM_LOAD( "mod-5-1_5143_gal16v8.ic9",     0x000, 0x117, CRC(2d9cf890) SHA1(b8e3bdfe8543a8729e0397166780036b074f4bc5) )
-	ROM_LOAD( "mod-5-1_5242_gal16v8.ic8",     0x000, 0x117, NO_DUMP )
+	ROM_LOAD( "mod-5-1_5243_gal16v8.ic8",     0x000, 0x117, NO_DUMP )
 ROM_END
 
 } // anonymous namespace
