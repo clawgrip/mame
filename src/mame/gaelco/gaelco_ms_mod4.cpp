@@ -23,11 +23,12 @@
     Black Tiger's background board), and the tile number from the other lines
     from A3 up.
 
-    Black Tiger's background board also has an 82S123 (IC13) that picks, for
-    each colour, the pens drawn in front of the sprites. Its address lines
-    are colour bit 3, pen bits 2 and 3, and colour bits 2 and 1. Those pens
-    are drawn with TILEMAP_DRAW_LAYER0 and all pens with TILEMAP_DRAW_LAYER1.
-    Drivers can give the same split for boards without that PROM.
+    Black Tiger's background board has an 82S123 added at IC13 (a 74LS273 on
+    the other boards) that picks, for each colour, the pens drawn in front
+    of the sprites. Its address lines are colour bit 3, pen bits 2 and 3,
+    and colour bits 2 and 1. Those pens are drawn with TILEMAP_DRAW_LAYER0
+    and all pens with TILEMAP_DRAW_LAYER1. Drivers can give the same split
+    for boards without that PROM.
 
     The EPROMs are interleaved in the region with the most significant
     bitplane first: ROM_LOAD32_BYTE for four EPROMs, ROM_SKIP(2) for three and

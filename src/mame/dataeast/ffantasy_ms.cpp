@@ -102,8 +102,9 @@
     TODO:
     - where the MOD 4 boards take the scroll values from: the programs write them at different places in
       each board's RAM area; whether the bands of the X values follow the screen lines or the tile map
-    - which board applies Dragon Ninja's priority values: its back board has a GAL16V8 (403) instead of
-      the P0403 PAL16R8 of the other boards, with four more outputs
+    - which board applies Dragon Ninja's priority values and picks the pens drawn in front, as no MOD 4
+      board has a PROM for them: its back board has a GAL16V8 (403) instead of the P0403 PAL16R8 of the
+      other boards, with four more outputs
     - Automat: the scroll corrections of the tile layers, fitted to the original game, and the meaning of
       0x400008-0x40000f
     - clocks: the MOD 1 boards have no crystal
