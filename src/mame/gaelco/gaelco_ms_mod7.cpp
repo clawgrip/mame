@@ -51,10 +51,13 @@
     map line is the number of lines from the end of the vertical sync pulse,
     minus the register and 1, and the map pixel the number of pixels from
     the start of the horizontal blank, minus the register and 16, 18 or 14,
-    depending on the layer. This aligns the layers with the sprites as a
+    depending on the layer, plus 3 in the cages with a MOD 21/1 board (see
+    gaelco_ms_mod21.cpp). The programs make up for the differences between
+    the layers: when the layers don't scroll, the X registers hold 2, 0 and
+    4 on Iron Balls, 0, -2 and 2 on World Rally and Xor World, and 51, 49
+    and 53 on Shadow Warriors. This aligns the layers with the sprites as a
     real Iron Balls board does, and as the original games do on Big Karnak,
-    Splash and World Rally. In the cages with a MOD 21/1 board it's up to 3
-    pixels off.
+    Splash, World Rally and Shadow Warriors.
 
     The region holds the PLDs every 0x200 bytes, in the order of their
     positions: IC7, IC9, IC44, IC54, IC55 and IC59.
@@ -62,8 +65,8 @@
     TODO:
     - what each cage drives on IC9, and where the palette bases of the cages
       with a MOD 21/1 board come from
-    - the horizontal positions in the cages with a MOD 21/1 board, which the
-      drivers correct
+    - the layers of Toki, Automat and Legend of Hero Tonma that the drivers
+      correct to the positions of the original games
     - what the other registers do
 
 ***************************************************************************/
@@ -152,7 +155,7 @@ void gaelco_ms_mod7_device::device_start()
 	// the map pixel and line at the first visible ones when the registers hold 0
 	constexpr s8 LAYER_X[] = { -16, -18, -14 };
 	for (u32 i = 0; i < m_layer.size(); i++)
-		m_layer[i].scroll_x += m_timing->hblank_to_visible() - m_timing->origin_x() + LAYER_X[i];
+		m_layer[i].scroll_x += m_timing->hblank_to_visible() + m_timing->tilemap_lead() - m_timing->origin_x() + LAYER_X[i];
 	m_scroll_y = m_timing->vsync_to_visible() - m_timing->origin_y() - 1;
 
 	save_item(NAME(m_regs));

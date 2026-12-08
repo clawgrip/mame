@@ -30,9 +30,10 @@
     - MOD 1 interrupt source
     - positions: the fitted ones of the MOD 4 and MOD 51 boards (see those devices) move the whole
       picture 16 pixels (the text board 12) and one line, which cuts the score line the program moved
-      inwards to fit the visible area; the corrections keep the framing of the original game. Of the
-      other games with horizontal PROM 204, Power Spikes needs other corrections and Legend of Hero
-      Tonma none, the reason is unknown
+      inwards to fit the visible area; the corrections keep the framing of the original game, the line
+      set on the MOD 21/1 board as for Slap Fight, the other game with vertical PROM 203. Of the other
+      games with horizontal PROM 204, Power Spikes needs other corrections and Legend of Hero Tonma
+      none, the reason is unknown
 */
 
 
@@ -301,16 +302,17 @@ void lastduel_ms_state::lastduelm(machine_config &config)
 
 	GAELCO_MS_MOD21(config, m_mod21, 28_MHz_XTAL);
 	m_mod21->set_screen(m_screen);
+	m_mod21->set_vertical_correction(1); // see the TODO
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
-	m_mod51->set_position_correction(-16, -1); // see the TODO
+	m_mod51->set_position_correction(-16, 0); // see the TODO
 	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(lastduel_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4[0]);
 	m_mod4[0]->set_timing(m_mod21);
-	m_mod4[0]->set_scroll_correction(16, 1); // see the TODO
+	m_mod4[0]->set_scroll_correction(16, 0); // see the TODO
 	m_mod4[0]->set_palette(m_mod21);
 	m_mod4[0]->set_color_base(0x200);
 	m_mod4[0]->set_half_lines(9);
@@ -320,7 +322,7 @@ void lastduel_ms_state::lastduelm(machine_config &config)
 
 	GAELCO_MS_MOD4(config, m_mod4[1]);
 	m_mod4[1]->set_timing(m_mod21);
-	m_mod4[1]->set_scroll_correction(16, 1);
+	m_mod4[1]->set_scroll_correction(16, 0);
 	m_mod4[1]->set_palette(m_mod21);
 	m_mod4[1]->set_color_base(0x300);
 	m_mod4[1]->set_half_lines(9);
@@ -329,7 +331,7 @@ void lastduel_ms_state::lastduelm(machine_config &config)
 
 	GAELCO_MS_MOD4(config, m_mod4_tx);
 	m_mod4_tx->set_timing(m_mod21);
-	m_mod4_tx->set_scroll_correction(12, 1);
+	m_mod4_tx->set_scroll_correction(12, 0);
 	m_mod4_tx->set_palette(m_mod21);
 	m_mod4_tx->set_tile_size(8);
 	m_mod4_tx->set_planes(2);

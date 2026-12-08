@@ -26,9 +26,6 @@
     the bit doesn't change the colours. The text layer is in front of all sprites, as on the other
     Modular System games. Against the original game the tile layers are aligned and the sprites are one
     line lower.
-
-    TODO:
-    - the scroll corrections of the tile layers, fitted to the original game
 */
 
 
@@ -256,11 +253,8 @@ void shadoww_ms_state::shadowwm(machine_config &config)
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod21);
 	m_mod7->set_ram_line(0);
-	m_mod7->set_scroll_correction(LAYER_FG, 3);
 	m_mod7->set_layer_color_base(LAYER_FG, 0x200);
-	m_mod7->set_scroll_correction(LAYER_BG, 3);
 	m_mod7->set_layer_color_base(LAYER_BG, 0x300);
-	m_mod7->set_scroll_correction(LAYER_TEXT, 3);
 	m_mod7->set_ic9_cage(FUNC(shadoww_ms_state::ic9_cage));
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);

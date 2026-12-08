@@ -21,9 +21,12 @@ public:
 	u16 hsync_to_visible() const { return m_hsync_to_visible; }
 	u16 hblank_to_visible() const { return m_hblank_to_visible; }
 	u16 vsync_to_visible() const { return m_vsync_to_visible; }
+	// pixels by which the tilemap boards show their pictures earlier than in the cages with a GAL sync generator,
+	// against the sprite board
+	u8 tilemap_lead() const { return m_tilemap_lead; }
 
 protected:
-	device_gaelco_ms_timing_interface(const machine_config &mconfig, device_t &device);
+	device_gaelco_ms_timing_interface(const machine_config &mconfig, device_t &device, u8 tilemap_lead = 0);
 
 	// takes the totals of a line and a frame, the first visible and the first blanked pixel and line, and the
 	// first ones after the sync pulses, and checks the screen against them
@@ -38,6 +41,7 @@ private:
 	u16 m_hsync_to_visible;
 	u16 m_hblank_to_visible;
 	u16 m_vsync_to_visible;
+	u8 const m_tilemap_lead;
 };
 
 #endif // MAME_GAELCO_GAELCO_MS_TIMING_H

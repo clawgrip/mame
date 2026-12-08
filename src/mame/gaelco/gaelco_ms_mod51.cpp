@@ -37,13 +37,14 @@
     Agent, Shadow Warriors and Toki, and puts the sprites on the ground of
     Dragon Ninja and Fighting Fantasy. With PROM 204 it matches Legend of
     Hero Tonma exactly, but not Last Duel and Power Spikes, whose drivers
-    set corrections as Twin Cobra's (207) and Slap Fight's (one line with
-    vertical PROM 203) do. In the cages with a GAL sync generator, whose pin
-    17 is the vertical sync of the boards (see gaelco_ms_timing.cpp), it
-    gives the positions fitted for Gals Panic exactly, and aligns the sprites
-    with the tile layers as a real Iron Balls board does, as the original
-    games do on Big Karnak, Splash and World Rally, and within 2 pixels on
-    Euro League. The lower entries are drawn over the higher ones.
+    set corrections as Twin Cobra's (207) does. With vertical PROM 203 the
+    pictures of all the boards sit a line higher (see gaelco_ms_mod21.cpp).
+    In the cages with a GAL sync generator, whose pin 17 is the vertical
+    sync of the boards (see gaelco_ms_timing.cpp), it gives the positions
+    fitted for Gals Panic exactly, and aligns the sprites with the tile
+    layers as a real Iron Balls board does, as the original games do on Big
+    Karnak, Splash and World Rally, and within 2 pixels on Euro League. The
+    lower entries are drawn over the higher ones.
 
     The line buffer keeps the pixel of the lowest entry, and the tilemap
     board can put it behind a tile layer: IC9 of the MOD 7 board mixes them

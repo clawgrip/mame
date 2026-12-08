@@ -21,6 +21,11 @@
 
 
     -- does the sound board have a MSM5205 or not?
+
+    TODO:
+    - the scroll corrections of the MOD 4 board, fitted, and why the Y scroll the program writes is
+      subtracted: the original game adds it, but only subtracting it fits both the title logo and the
+      webs in the game with one offset
 */
 
 
@@ -206,8 +211,8 @@ uint32_t galspanic_ms_state::screen_update(screen_device &screen, bitmap_ind16 &
 {
 	screen_update_backgrounds(screen, bitmap, cliprect);
 
-	m_mod4->set_scrollx(64 + m_scrollram[0x400 / 2]);
-	m_mod4->set_scrolly(48 - m_scrollram[0x402 / 2]);
+	m_mod4->set_scrollx(m_scrollram[0x400 / 2]);
+	m_mod4->set_scrolly(-m_scrollram[0x402 / 2]);
 
 	m_mod4->draw(screen, bitmap, cliprect);
 
@@ -313,6 +318,8 @@ void galspanic_ms_state::newquiz(machine_config &config)
 	m_mod51->set_sprite_callback(FUNC(galspanic_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4);
+	m_mod4->set_timing(m_moda);
+	m_mod4->set_scroll_correction(-4, 47); // see the TODO
 	m_mod4->set_palette(m_palette);
 	m_mod4->set_color_base(0x400);
 	m_mod4->set_layout(TILEMAP_SCAN_ROWS, 32, 16, 2);

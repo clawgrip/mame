@@ -471,15 +471,14 @@ void toki_ms_state::tokim(machine_config &config)
 	m_mod21->set_screen(m_screen);
 
 	// the program writes registers 6 and 7 with no scroll, and sets bit 0 of register 4 to put the first background
-	// layer in front of the second one, which IC9 takes inverted on pin 18
+	// layer in front of the second one, which IC9 takes inverted on pin 18; register 6 holds 51 where Shadow Warriors'
+	// program writes 53 (see gaelco_ms_mod7.cpp), and the text layer is corrected to the position of the original game
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod21);
-	m_mod7->set_scroll_correction(LAYER_BK1, 3);
 	m_mod7->set_layer_color_base(LAYER_BK1, 0x200);
-	m_mod7->set_scroll_correction(LAYER_BK2, 3);
 	m_mod7->set_layer_color_base(LAYER_BK2, 0x300);
-	m_mod7->set_scroll_correction(LAYER_TEXT, 1);
+	m_mod7->set_scroll_correction(LAYER_TEXT, -2);
 	m_mod7->set_layer_color_base(LAYER_TEXT, 0x100);
 	m_mod7->set_ic9_cage(FUNC(toki_ms_state::ic9_cage));
 	m_mod7->set_ic9_register_input(18, 4, 0, true);

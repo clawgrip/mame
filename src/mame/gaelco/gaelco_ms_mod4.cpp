@@ -36,30 +36,34 @@
 
     Each board has an X and a Y scroll register, which the games reach at
     different addresses through the edge sub board, some of them inside the
-    RAM area. The position follows the MOD 21/1 timing: the map pixel shown
-    at the first visible pixel is the X scroll plus the pixels from the end
-    of the horizontal sync pulse to there, minus 10, and the map line shown
-    at the first visible line the Y scroll plus the lines from the end of
-    the vertical sync pulse, plus 1. This is fitted to what the programs
-    write, not measured. With horizontal PROMs 201, 206, 210 and 211 it
-    matches the original games exactly on Black Tiger, Raiden (also its
-    text board, whose registers the program writes once with -64 and -1),
-    the Double Dragon background and the Gryzor layers horizontally, and
-    within a pixel or a line on Bad Lands, Blood Bros., Cabal, the Gryzor
-    layers vertically and the Double Dragon and Gryzor text boards. The programs write different
-    values for boards that the original games scroll together, which no
-    board type explains, so these may be the bootlegs' own misalignment.
-    The vertical formula also gives the values Blood Bros. and Power
-    Spikes write to make up for it (-1 and -9). It doesn't fit the games
-    with horizontal PROMs 204 and 207 (Last Duel, Power Spikes and Twin
-    Cobra), and is a line short with vertical PROM 203 (Last Duel and Slap
-    Fight) and 2 pixels off on Slap Fight's boards, the only ones with the
-    P0400 PAL. Those drivers set corrections.
+    RAM area. The position follows the video timing: the map pixel shown at
+    the first visible pixel is the X scroll plus the pixels from the end of
+    the horizontal sync pulse to there, minus 10 in the cages with a
+    MOD 21/1 board and 13 in the others (see gaelco_ms_mod21.cpp), and the
+    map line shown at the first visible line the Y scroll plus the lines
+    from the end of the vertical sync pulse, plus 1. This is fitted to what
+    the programs write, not measured. With horizontal PROMs 201, 206, 210
+    and 211 it matches the original games exactly on Black Tiger, Raiden
+    (also its text board, whose registers the program writes once
+    with -64 and -1), the Double Dragon background and the Gryzor layers
+    horizontally, and within a pixel or a line on Bad Lands, Blood Bros.,
+    Cabal, the Gryzor layers vertically and the Double Dragon and Gryzor
+    text boards. The programs write different values for boards that the
+    original games scroll together, which no board type explains, so these
+    may be the bootlegs' own misalignment. The vertical formula also gives
+    the values Blood Bros. and Power Spikes write to make up for it
+    (-1 and -9). It doesn't fit the games with horizontal PROMs 204 and 207
+    (Last Duel, Power Spikes and Twin Cobra), nor the ones in cages with a
+    GAL sync generator (Euro League and Gals Panic), and is 2 pixels off on
+    Slap Fight's boards, the only ones with the P0400 PAL. Those drivers
+    set corrections.
 
     TODO:
     - how the RAM is organised: the games scan it in different orders, maybe
       set by the edge sub board
-    - where the scroll registers are on the board, and their width
+    - where the scroll registers are on the board (Secret Agent's has the
+      parts printed: 74LS273 latches at IC11-IC13, 74LS283 adders at IC21
+      and IC22), and their width
 
 ***************************************************************************/
 
@@ -105,9 +109,11 @@ void gaelco_ms_mod4_device::device_start()
 		if (!m_timing->device().started())
 			throw device_missing_dependencies();
 
-		// the counters start at the end of the sync pulses, the pixels come out 10 pixels after the counter
-		// addresses them and the lines one line ahead; the tile map starts at the bitmap origin
-		m_scroll_base_x = m_timing->hsync_to_visible() - 10 - m_timing->origin_x() + m_scroll_correction_x;
+		// the counters start at the end of the sync pulses, the pixels come out 13 pixels after the counter
+		// addresses them, less the lead of the cage, and the lines one line ahead; the tile map starts at the
+		// bitmap origin
+		m_scroll_base_x = m_timing->hsync_to_visible() - 13 + m_timing->tilemap_lead() - m_timing->origin_x() +
+				m_scroll_correction_x;
 		m_scroll_base_y = m_timing->vsync_to_visible() + 1 - m_timing->origin_y() + m_scroll_correction_y;
 	}
 

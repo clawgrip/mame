@@ -21,7 +21,13 @@
     The other boards position their pictures from these signals: the MOD 4
     boards count from the end of the sync pulses and the MOD 51 board from
     the start of the horizontal blank. There are no schematics; this fits
-    what the games write (see those devices).
+    what the games write (see those devices). Against the sprite board, the
+    tile layers come out 3 pixels earlier than in the cages with a GAL sync
+    generator. This is fitted to the MOD 7 boards: to the three layers of
+    Shadow Warriors, whose program spaces their scroll registers as the
+    SYSTEM 2 programs do, and to the layer on registers 2-3 of Toki,
+    Automat and Legend of Hero Tonma. The MOD 4 boards are assumed to do
+    the same.
 
     Known PROMs (the labels sometimes have a P0 prefix), total and visible
     pixels or lines:
@@ -40,13 +46,27 @@
                                        Power Spikes (labelled 209), Secret Agent, Twin Cobra
     209  vertical    278  256          Legend of Hero Tonma
 
+    The pictures of the games with vertical PROM 203 sit a line higher than
+    the positions of the other boards give. No PROM entry explains a single
+    line, as each lasts two, so their drivers set it.
+
     TODO:
     - what uses bit 0 of the vertical PROM, maybe the MOD 1 interrupt
+    - why the tile layers come out earlier than in the other cages, and why
+      vertical PROM 203 moves the pictures a line
 
 ***************************************************************************/
 
 #include "emu.h"
 #include "gaelco_ms_mod21.h"
+
+
+namespace {
+
+// pixels by which the tile layers come out earlier than in the cages with a GAL sync generator, fitted
+constexpr u8 TILEMAP_LEAD = 3;
+
+} // anonymous namespace
 
 
 DEFINE_DEVICE_TYPE(GAELCO_MS_MOD21, gaelco_ms_mod21_device, "gaelco_ms_mod21", "Gaelco Modular System MOD 21/1 board")
@@ -55,9 +75,10 @@ DEFINE_DEVICE_TYPE(GAELCO_MS_MOD21, gaelco_ms_mod21_device, "gaelco_ms_mod21", "
 gaelco_ms_mod21_device::gaelco_ms_mod21_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, GAELCO_MS_MOD21, tag, owner, clock),
 	device_palette_interface(mconfig, *this),
-	device_gaelco_ms_timing_interface(mconfig, *this),
+	device_gaelco_ms_timing_interface(mconfig, *this, TILEMAP_LEAD),
 	m_screen(*this, finder_base::DUMMY_TAG),
 	m_prom(*this, DEVICE_SELF),
+	m_vertical_correction(0),
 	m_green_red{ },
 	m_blue{ }
 {
@@ -74,8 +95,11 @@ void gaelco_ms_mod21_device::device_start()
 	low_run(0x000, hentries, 2, hsync, hsync_end);
 	low_run(0x100, ventries, 1, vvisible, vblank);
 	low_run(0x100, ventries, 2, vsync, vsync_end);
+
+	// the boards count their lines from the end of the vertical sync pulse, so a correction moves it earlier
+	u16 const vtotal = ventries * 2;
 	set_timing(*m_screen, clock() / 4, hentries * 2, hvisible * 2, hblank * 2, hsync_end * 2,
-			ventries * 2, vvisible * 2, vblank * 2, vsync_end * 2);
+			vtotal, vvisible * 2, vblank * 2, (vsync_end * 2 + vtotal - m_vertical_correction) % vtotal);
 
 	save_item(NAME(m_green_red));
 	save_item(NAME(m_blue));

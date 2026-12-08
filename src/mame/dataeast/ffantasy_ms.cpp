@@ -686,15 +686,16 @@ void automat_ms_state::automatm(machine_config &config)
 	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_automatm);
 
 	// the program writes the X scroll inverted minus 48 and 50, and registers 6 and 7 with no scroll; IC9 takes bit 0
-	// of register 4 inverted on pin 18, as on Toki, where the program writes the original game's priority bit inverted
+	// of register 4 inverted on pin 18, as on Toki, where the program writes the original game's priority bit inverted.
+	// With no scroll, registers 0 and 6 hold 47 and 49 where Shadow Warriors' program writes 51 and 53 (see
+	// gaelco_ms_mod7.cpp), and those layers are corrected to the positions of the original game
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod21);
-	m_mod7->set_scroll_correction(PF2, -1);
+	m_mod7->set_scroll_correction(PF2, -4);
 	m_mod7->set_layer_color_base(PF2, 0x300);
-	m_mod7->set_scroll_correction(PF1, 3);
 	m_mod7->set_layer_color_base(PF1, 0x100);
-	m_mod7->set_scroll_correction(TX, -1);
+	m_mod7->set_scroll_correction(TX, -4);
 	m_mod7->set_ic9_cage(FUNC(automat_ms_state::ic9_cage));
 	m_mod7->set_ic9_register_input(18, 4, 0, true);
 

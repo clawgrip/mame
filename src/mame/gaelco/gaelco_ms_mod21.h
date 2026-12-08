@@ -17,6 +17,8 @@ public:
 
 	// the screen, configured with the timing of the PROMs
 	template <typename T> void set_screen(T &&tag) { m_screen.set_tag(std::forward<T>(tag)); }
+	// lines by which the pictures of all the boards sit higher than the vertical PROM puts them
+	void set_vertical_correction(u8 lines) { m_vertical_correction = lines; }
 
 	// the palette RAM as the CPU boards see it: a green and red byte and a blue byte for each entry
 	u8 green_red_r(offs_t offset);
@@ -39,6 +41,7 @@ private:
 	required_device<screen_device> m_screen;
 	required_region_ptr<u8> m_prom;
 
+	u8 m_vertical_correction;
 	u8 m_green_red[0x400];
 	u8 m_blue[0x400];
 };

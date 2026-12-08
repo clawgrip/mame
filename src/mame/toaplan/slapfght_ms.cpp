@@ -37,8 +37,8 @@
     TODO:
     - check that the INT and NMI pins are joined, the photos of the sub board aren't clear;
     - positions: the fitted ones of the MOD 4 and MOD 51 boards (see those devices) cut 2 pixels and one
-      line of the weapon bar; the corrections show those columns and rows whole. Last Duel, the other
-      game with vertical PROM 203, needs the same line, the reason is unknown. The screen test of a real
+      line of the weapon bar; the corrections show those columns and rows whole, the line set on the
+      MOD 21/1 board as for Last Duel, the other game with vertical PROM 203. The screen test of a real
       board would tell: the top line of its crosshatch is at the edge of the picture with the corrections
       and 2 pixels below it without them;
     - MOD 1 interrupt source;
@@ -410,10 +410,10 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
 	m_mod21->set_screen(m_screen);
+	m_mod21->set_vertical_correction(1); // see the TODO
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
-	m_mod51->set_position_correction(0, -1); // see the TODO
 	m_mod51->set_list(128, 0, false); // no colour bytes
 	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return m_spriteram[offset]; });
 	m_mod51->set_sprite_callback(FUNC(slapfght_ms_state::sprite_cb));
@@ -421,7 +421,7 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 	GAELCO_MS_MOD4(config, m_mod4_pf);
 	m_mod4_pf->set_palette(m_mod21);
 	m_mod4_pf->set_timing(m_mod21);
-	m_mod4_pf->set_scroll_correction(-2, 1); // see the TODO
+	m_mod4_pf->set_scroll_correction(-2, 0); // see the TODO
 	m_mod4_pf->set_color_base(0x100); // the program writes the same colours at 0x100 and 0x200
 	m_mod4_pf->set_tile_size(8);
 	m_mod4_pf->set_layout(TILEMAP_SCAN_ROWS, 64, 32);
@@ -429,7 +429,7 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 	GAELCO_MS_MOD4(config, m_mod4_fix);
 	m_mod4_fix->set_palette(m_mod21);
 	m_mod4_fix->set_timing(m_mod21);
-	m_mod4_fix->set_scroll_correction(-2, 1);
+	m_mod4_fix->set_scroll_correction(-2, 0);
 	m_mod4_fix->set_tile_size(8);
 	m_mod4_fix->set_planes(2);
 	m_mod4_fix->set_layout(TILEMAP_SCAN_ROWS, 64, 32);

@@ -70,13 +70,14 @@ bool longest_run(std::vector<bool> const &bits, u16 &start, u16 &end)
 } // anonymous namespace
 
 
-device_gaelco_ms_timing_interface::device_gaelco_ms_timing_interface(const machine_config &mconfig, device_t &device) :
+device_gaelco_ms_timing_interface::device_gaelco_ms_timing_interface(const machine_config &mconfig, device_t &device, u8 tilemap_lead) :
 	device_interface(device, "gaelco_ms_timing"),
 	m_origin_x(0),
 	m_origin_y(0),
 	m_hsync_to_visible(0),
 	m_hblank_to_visible(0),
-	m_vsync_to_visible(0)
+	m_vsync_to_visible(0),
+	m_tilemap_lead(tilemap_lead)
 {
 }
 

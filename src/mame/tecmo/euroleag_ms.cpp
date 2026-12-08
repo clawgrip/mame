@@ -38,8 +38,8 @@
     https://www.patentes-y-marcas.com/marca/euro-league-m1546246
 
     TODO:
-    - the scroll offsets of the MOD 4 boards, fitted: with the MOD 9/2 timing the position model of the
-      MOD 4 device puts the layers 5 pixels left (see the MOD 9/2 TODO for the horizontal sync)
+    - the scroll correction of the MOD 4 boards, fitted: the position model of the MOD 4 device puts the
+      layers 2 pixels left (see the TODO of gaelco_ms_timing.cpp for the horizontal sync)
 */
 
 #include "emu.h"
@@ -148,11 +148,10 @@ u32 euroleag_ms_state::sprite_priority(u8 attr, u8 color)
 
 u32 euroleag_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	// the offsets are fitted, see the TODO
 	auto const scroll = [this] (u32 which, offs_t offset)
 	{
-		m_mod4[which]->set_scrollx(33 + (mod4_read(which, offset) | (mod4_read(which, offset + 1) << 8)));
-		m_mod4[which]->set_scrolly(1 + (mod4_read(which, offset + 2) | (mod4_read(which, offset + 3) << 8)));
+		m_mod4[which]->set_scrollx(mod4_read(which, offset) | (mod4_read(which, offset + 1) << 8));
+		m_mod4[which]->set_scrolly(mod4_read(which, offset + 2) | (mod4_read(which, offset + 3) << 8));
 	};
 	scroll(MOD4_TX, 0x0ffc);
 	scroll(MOD4_FG, 0x0ffc);
@@ -302,6 +301,8 @@ void euroleag_ms_state::euroleagm(machine_config &config)
 	GFXDECODE(config, m_gfxdecode, m_mod9, gfx_euroleag_ms);
 
 	GAELCO_MS_MOD4(config, m_mod4[MOD4_TX]);
+	m_mod4[MOD4_TX]->set_timing(m_mod9);
+	m_mod4[MOD4_TX]->set_scroll_correction(-2, 0); // see the TODO
 	m_mod4[MOD4_TX]->set_palette(m_mod9);
 	m_mod4[MOD4_TX]->set_color_base(0x100);
 	m_mod4[MOD4_TX]->set_tile_size(8);
@@ -309,6 +310,8 @@ void euroleag_ms_state::euroleagm(machine_config &config)
 	m_mod4[MOD4_TX]->set_transparent_pen(15);
 
 	GAELCO_MS_MOD4(config, m_mod4[MOD4_FG]);
+	m_mod4[MOD4_FG]->set_timing(m_mod9);
+	m_mod4[MOD4_FG]->set_scroll_correction(-2, 0);
 	m_mod4[MOD4_FG]->set_palette(m_mod9);
 	m_mod4[MOD4_FG]->set_color_base(0x200);
 	m_mod4[MOD4_FG]->set_layout(TILEMAP_SCAN_ROWS, 64, 32);
@@ -316,6 +319,8 @@ void euroleag_ms_state::euroleagm(machine_config &config)
 	m_mod4[MOD4_FG]->set_tile_callback(FUNC(euroleag_ms_state::tile_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4[MOD4_BG]);
+	m_mod4[MOD4_BG]->set_timing(m_mod9);
+	m_mod4[MOD4_BG]->set_scroll_correction(-2, 0);
 	m_mod4[MOD4_BG]->set_palette(m_mod9);
 	m_mod4[MOD4_BG]->set_color_base(0x300);
 	m_mod4[MOD4_BG]->set_layout(TILEMAP_SCAN_ROWS, 64, 32);

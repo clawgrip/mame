@@ -223,9 +223,7 @@ void loht_ms_state::lohtm(machine_config &config)
 	m_mod7->set_mod8(m_mod8);
 	m_mod7->set_timing(m_mod21);
 	m_mod7->set_ram_line(12);
-	m_mod7->set_scroll_correction(LAYER_BACK, 1);
-	m_mod7->set_scroll_correction(LAYER_FRONT, 3);
-	m_mod7->set_scroll_correction(LAYER_STATUS, 3);
+	m_mod7->set_scroll_correction(LAYER_BACK, -2); // to the position of the original game
 	m_mod7->set_ic9_cage(FUNC(loht_ms_state::ic9_cage));
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
