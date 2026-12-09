@@ -36,9 +36,10 @@
     Bad Lands, Black Tiger, Blood Bros., Cabal, Gryzor, Raiden, Secret
     Agent, Shadow Warriors and Toki, and puts the sprites on the ground of
     Dragon Ninja and Fighting Fantasy. With PROM 204 it matches Legend of
-    Hero Tonma exactly and Power Spikes as closely, but not Last Duel,
-    whose driver sets corrections like Twin Cobra's (207). With PROM 203 the
-    pictures of all the boards sit a line higher (see gaelco_ms_mod21.cpp).
+    Hero Tonma exactly and Power Spikes within the same margins, which its
+    driver corrects, but not Last Duel, whose driver sets corrections like
+    Twin Cobra's (207). With vertical PROM 203 the pictures of all the
+    boards sit a line higher (see gaelco_ms_mod21.cpp).
     In the cages with a GAL sync generator, whose pin 17 is the vertical
     sync of the boards (see gaelco_ms_timing.cpp), it gives the positions
     fitted for Gals Panic exactly, and aligns the sprites with the tile
