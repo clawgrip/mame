@@ -64,7 +64,6 @@ ROM_END
 gaelco_ms_mod3_pal_device::gaelco_ms_mod3_pal_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, GAELCO_MS_MOD3_PAL, tag, owner, clock),
 	m_fuses(*this, "pal"),
-	m_outputs_cb(*this),
 	m_high{ },
 	m_low{ },
 	m_regs(0)
@@ -153,9 +152,5 @@ void gaelco_ms_mod3_pal_device::latch_w(u8 data)
 {
 	u32 inputs = INPUT_PINS & ~((1U << 2) | (1U << 4) | (1U << 6) | (1U << 9) | (1U << 10));
 	inputs |= (u32(BIT(data, 1)) << 2) | (u32(BIT(data, 2)) << 10);
-
-	u8 const previous = outputs();
 	clock_registers(inputs);
-	if (outputs() != previous)
-		m_outputs_cb(outputs());
 }

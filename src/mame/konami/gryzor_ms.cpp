@@ -47,8 +47,6 @@
     interrupt by reading 0x6000.
 
     TODO:
-    - where the fourth bank bit comes from: the program writes each bank number twice to 0xf800,
-      in bits 0-3 and then in bits 1-4, and the PAL only holds three bits
     - interrupts: one vblank interrupt for both CPUs, acknowledged by the second one, fits the programs
     - which board holds the RAM at 0x3000-0x3fff, and how the MOD 4 boards take their scroll from the
       bytes above
@@ -59,12 +57,9 @@
 
 #include "../gaelco/gaelco_ms_mod1.h"
 #include "../gaelco/gaelco_ms_mod21.h"
-#include "../gaelco/gaelco_ms_mod3.h"
-#include "../gaelco/gaelco_ms_mod3_pal.h"
+#include "../gaelco/gaelco_ms_mod3_6809.h"
 #include "../gaelco/gaelco_ms_mod4.h"
 #include "../gaelco/gaelco_ms_mod51.h"
-
-#include "cpu/m6809/m6809.h"
 
 #include "screen.h"
 #include "speaker.h"
@@ -78,55 +73,35 @@ class gryzor_ms_state : public driver_device
 public:
 	gryzor_ms_state(const machine_config &mconfig, device_type type, const char *tag) :
 		driver_device(mconfig, type, tag),
-		m_maincpu(*this, "maincpu"),
-		m_subcpu(*this, "subcpu"),
 		m_mod1(*this, "mod1"),
 		m_mod3(*this, "mod3"),
-		m_mod3_sub(*this, "mod3_sub"),
-		m_pal(*this, "mod3_pal"),
 		m_mod4(*this, { "mod4_tx", "mod4_a", "mod4_b" }),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
 		m_screen(*this, "screen"),
 		m_gfxdecode(*this, "gfxdecode"),
-		m_rom(*this, "maincpu"),
-		m_ram(*this, "ram", 0x2000, ENDIANNESS_BIG),
 		m_ram2(*this, "ram2", 0x1000, ENDIANNESS_BIG),
 		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
 	{ }
 
 	void gryzorm(machine_config &config) ATTR_COLD;
 
-	void init_gryzorm() ATTR_COLD;
-
-protected:
-	virtual void machine_start() override ATTR_COLD;
-
 private:
 	// the MOD 4/3, MOD 4/3-A and MOD 4/3-B boards
 	enum : u8 { MOD4_TX, MOD4_A, MOD4_B };
 
-	required_device<cpu_device> m_maincpu;
-	required_device<cpu_device> m_subcpu;
 	required_device<gaelco_ms_mod1_6809_device> m_mod1;
-	required_device<gaelco_ms_mod3_decoder_device> m_mod3;
-	required_device<gaelco_ms_mod3_decoder_device> m_mod3_sub;
-	required_device<gaelco_ms_mod3_pal_device> m_pal;
+	required_device<gaelco_ms_mod3_6809_device> m_mod3;
 	required_device_array<gaelco_ms_mod4_device, 3> m_mod4;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<screen_device> m_screen;
 	required_device<gfxdecode_device> m_gfxdecode;
-	required_region_ptr<u8> m_rom;
-	memory_share_creator<u8> m_ram;
 	memory_share_creator<u8> m_ram2;
 	memory_share_creator<u8> m_spriteram;
 
-	u8 m_bank3 = 0;
-
 	void mod3_install(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch) ATTR_COLD;
 	template <u32 Which> void install_mod4(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write) ATTR_COLD;
-	void bank_w(u8 data);
 	void vblank_w(int state);
 	u8 irq_ack_r();
 	template <u32 Which> u8 mod4_r(offs_t offset);
@@ -136,9 +111,6 @@ private:
 	void tx_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
-
-	void main_map(address_map &map) ATTR_COLD;
-	void sub_map(address_map &map) ATTR_COLD;
 };
 
 
@@ -206,38 +178,17 @@ u32 gryzor_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, 
 }
 
 
-void gryzor_ms_state::machine_start()
-{
-	save_item(NAME(m_bank3));
-}
-
-
-void gryzor_ms_state::bank_w(u8 data)
-{
-	// the PAL doesn't hold the fourth bank bit, the program has it in bit 4 of its second write
-	m_bank3 = BIT(data, 4);
-	m_pal->latch_w(data);
-	m_mod3->latch_w(m_pal->outputs() | (m_bank3 << 4));
-}
-
-
 void gryzor_ms_state::vblank_w(int state)
 {
 	// one interrupt for both CPUs, acknowledged by the second one
 	if (state)
-	{
-		m_maincpu->set_input_line(M6809_IRQ_LINE, ASSERT_LINE);
-		m_subcpu->set_input_line(M6809_IRQ_LINE, ASSERT_LINE);
-	}
+		m_mod3->irq_w(ASSERT_LINE);
 }
 
 u8 gryzor_ms_state::irq_ack_r()
 {
 	if (!machine().side_effects_disabled())
-	{
-		m_maincpu->set_input_line(M6809_IRQ_LINE, CLEAR_LINE);
-		m_subcpu->set_input_line(M6809_IRQ_LINE, CLEAR_LINE);
-	}
+		m_mod3->irq_w(CLEAR_LINE);
 	return 0xff;
 }
 
@@ -253,117 +204,69 @@ void gryzor_ms_state::install_mod4(memory_view::memory_view_entry &view, offs_t 
 
 void gryzor_ms_state::mod3_install(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch)
 {
-	if (!BIT(code, 7))
+	// the boards in the cage
+	switch (code)
 	{
-		// the boards in the cage
-		switch (code)
-		{
-		case 0x5f: // interrupt acknowledge
-			if (!write)
-				view.install_read_handler(start, end, read8smo_delegate(*this, FUNC(gryzor_ms_state::irq_ack_r)));
-			break;
+	case 0x5f: // interrupt acknowledge
+		if (!write)
+			view.install_read_handler(start, end, read8smo_delegate(*this, FUNC(gryzor_ms_state::irq_ack_r)));
+		break;
 
-		case 0x61: // palette, A10 selects the blue byte
-			for (offs_t area = start; area < end; area += 0x800)
+	case 0x61: // palette, A10 selects the blue byte
+		for (offs_t area = start; area < end; area += 0x800)
+		{
+			for (u32 half = 0; half < 2; half++)
 			{
-				for (u32 half = 0; half < 2; half++)
+				offs_t const first = area + (half << 10);
+				if (write)
 				{
-					offs_t const first = area + (half << 10);
-					if (write)
-					{
-						view.install_write_handler(first, first + 0x3ff, half ?
-								write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)) :
-								write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
-					}
-					else
-					{
-						view.install_read_handler(first, first + 0x3ff, half ?
-								read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)) :
-								read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)));
-					}
+					view.install_write_handler(first, first + 0x3ff, half ?
+							write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)) :
+							write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
+				}
+				else
+				{
+					view.install_read_handler(first, first + 0x3ff, half ?
+							read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)) :
+							read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)));
 				}
 			}
-			break;
-
-		case 0x65: // MOD 51 sprite board
-			if (write)
-				view.install_writeonly(start, start + 0x7ff, &m_spriteram[0]);
-			else
-				view.install_rom(start, start + 0x7ff, &m_spriteram[0]);
-			break;
-
-		case 0x6d: // MOD 4/3 board
-			install_mod4<MOD4_TX>(view, start, end, write);
-			break;
-
-		case 0x71: // MOD 4/3-A board
-			install_mod4<MOD4_A>(view, start, end, write);
-			break;
-
-		case 0x75: // MOD 4/3-B board
-			install_mod4<MOD4_B>(view, start, end, write);
-			break;
-
-		case 0x79: // RAM, sprite RAM of the first video chip and variables in the original game
-			if (write)
-				view.install_writeonly(start, end, &m_ram2[0]);
-			else
-				view.install_rom(start, end, &m_ram2[0]);
-			break;
-
-		case 0x7d: // MOD 1 board
-			if (write)
-				view.install_write_handler(start, start + 0x00f, 0, (end - start) & ~0xf, 0, write8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_w)));
-			else
-				view.install_read_handler(start, start + 0x00f, 0, (end - start) & ~0xf, 0, read8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_r)));
-			break;
 		}
-		return;
-	}
-
-	// with output 0 low, writes clock the bank latch
-	if (write && !BIT(code, 0))
-	{
-		view.install_write_handler(start, end, write8smo_delegate(*this, FUNC(gryzor_ms_state::bank_w)));
-		return;
-	}
-
-	// bits 5-6 pick the chip, IC13, IC14 or the RAM, and bits 2-4 drive A13-A15
-	offs_t const offset = (BIT(code, 2, 3) << 13) | (start & 0x1fff);
-	switch (BIT(code, 5, 2))
-	{
-	case 1: // IC13, gz302
-		if (!write)
-			view.install_rom(start, end, &m_rom[0x10000 | offset]);
 		break;
-	case 2: // IC14, gz301
-		if (!write)
-			view.install_rom(start, end, &m_rom[0x00000 | offset]);
-		break;
-	case 3:
+
+	case 0x65: // MOD 51 sprite board
 		if (write)
-			view.install_writeonly(start, end, &m_ram[offset & 0x1fff]);
+			view.install_writeonly(start, start + 0x7ff, &m_spriteram[0]);
 		else
-			view.install_rom(start, end, &m_ram[offset & 0x1fff]);
+			view.install_rom(start, start + 0x7ff, &m_spriteram[0]);
+		break;
+
+	case 0x6d: // MOD 4/3 board
+		install_mod4<MOD4_TX>(view, start, end, write);
+		break;
+
+	case 0x71: // MOD 4/3-A board
+		install_mod4<MOD4_A>(view, start, end, write);
+		break;
+
+	case 0x75: // MOD 4/3-B board
+		install_mod4<MOD4_B>(view, start, end, write);
+		break;
+
+	case 0x79: // RAM, sprite RAM of the first video chip and variables in the original game
+		if (write)
+			view.install_writeonly(start, end, &m_ram2[0]);
+		else
+			view.install_rom(start, end, &m_ram2[0]);
+		break;
+
+	case 0x7d: // MOD 1 board
+		if (write)
+			view.install_write_handler(start, start + 0x00f, 0, (end - start) & ~0xf, 0, write8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_w)));
+		else
+			view.install_read_handler(start, start + 0x00f, 0, (end - start) & ~0xf, 0, read8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_r)));
 		break;
 	}
-}
-
-
-void gryzor_ms_state::main_map(address_map &map)
-{
-	map(0x0000, 0xffff).m(m_mod3, FUNC(gaelco_ms_mod3_decoder_device::map));
-}
-
-void gryzor_ms_state::sub_map(address_map &map)
-{
-	map(0x0000, 0xffff).m(m_mod3_sub, FUNC(gaelco_ms_mod3_decoder_device::map));
-}
-
-
-void gryzor_ms_state::init_gryzorm()
-{
-	gaelco_ms_mod3_descramble(&m_rom[0], m_rom.bytes());
 }
 
 
@@ -450,33 +353,12 @@ GFXDECODE_END
 void gryzor_ms_state::gryzorm(machine_config &config)
 {
 	// basic machine hardware
-	// Motorola SC84014P, the part Double Dragon's sub board has as MC68B09EP
-	MC6809E(config, m_maincpu, 22.1184_MHz_XTAL / 12); // E clock, divisor unknown
-	m_maincpu->set_addrmap(AS_PROGRAM, &gryzor_ms_state::main_map);
-
-	MC6809E(config, m_subcpu, 22.1184_MHz_XTAL / 12); // E clock, divisor unknown
-	m_subcpu->set_addrmap(AS_PROGRAM, &gryzor_ms_state::sub_map);
-
-	// the two CPUs of the sub board share its RAM, and the second one polls flags the first one sets only briefly
-	config.set_perfect_quantum(m_maincpu);
-
-	// one PROM for both CPUs, bank bits 0-2 come from PAL pins 18-20 and the input that takes A11 on
-	// ddragonm is the fourth bank bit here
-	using decoder = gaelco_ms_mod3_decoder_device;
-	constexpr std::array<u8, 9> lines{ decoder::latch_bit(3), decoder::latch_bit(4), decoder::addr(12), decoder::addr(13), decoder::addr(14), decoder::addr(15), decoder::latch_bit(1), decoder::latch_bit(2), decoder::SELECT };
-	GAELCO_MS_MOD3_DECODER(config, m_mod3);
-	m_mod3->set_lines(lines);
-	m_mod3->set_latch_mask(0x1e);
-	m_mod3->set_latch_reset(false);
+	GAELCO_MS_MOD3_6809(config, m_mod3, 22.1184_MHz_XTAL);
+	m_mod3->set_prom_a1_bank(true); // the program needs four bank bits
 	m_mod3->set_install_callback(FUNC(gryzor_ms_state::mod3_install));
 
-	GAELCO_MS_MOD3_DECODER(config, m_mod3_sub);
-	m_mod3_sub->set_lines(lines);
-	m_mod3_sub->set_select(1);
-	m_mod3_sub->set_prom("mod3");
-	m_mod3_sub->set_install_callback(FUNC(gryzor_ms_state::mod3_install));
-
-	GAELCO_MS_MOD3_PAL(config, m_pal);
+	// the two CPUs share the RAM of the MOD 3 board, and the second one polls flags the first one sets only briefly
+	config.set_perfect_quantum("mod3:cpu0");
 
 	// video hardware
 	SCREEN(config, m_screen);
@@ -535,9 +417,12 @@ void gryzor_ms_state::gryzorm(machine_config &config)
 }
 
 ROM_START( gryzorm )
-	ROM_REGION( 0x20000, "maincpu", 0 ) // on MOD 3 board
-	ROM_LOAD( "mod_3-2_gz301_27512.ic14", 0x00000, 0x10000, CRC(b25cfc4a) SHA1(c1334b45a38fba8d304a4f96e241dd46222037df) )
+	ROM_REGION( 0x30000, "mod3", ROMREGION_ERASEFF ) // on MOD 3/2 board, IC12 empty
 	ROM_LOAD( "mod_3-2_gz302_27512.ic13", 0x10000, 0x10000, CRC(207e5fd0) SHA1(c2846a1d8eb3ad22b841807ececdb511ac1d4d1a) )
+	ROM_LOAD( "mod_3-2_gz301_27512.ic14", 0x20000, 0x10000, CRC(b25cfc4a) SHA1(c1334b45a38fba8d304a4f96e241dd46222037df) )
+
+	ROM_REGION( 0x200, "mod3:prom", 0 ) // on the CPU sub board, address decoder
+	ROM_LOAD( "mod_3-4_sub_p0318_mmi63s481.bin", 0x000, 0x200, CRC(67a4bbc7) SHA1(441be3a810225813bf2667ddf9b2fdc7de35196e) )
 
 	ROM_REGION( 0x8000, "mod1", 0 ) // on MOD 1/3 board
 	ROM_LOAD( "mod_1-3_gz0101_27256.ic12", 0x0000, 0x8000, CRC(b6106777) SHA1(891a622924f93c58ef2aca4be2cc5d7f3dee815b) )
@@ -575,9 +460,6 @@ ROM_START( gryzorm )
 	ROM_LOAD( "mod_21-1_p0206_82s129.ic4",       0x000, 0x100, CRC(a47680d5) SHA1(6475cad53b91f6ef1043e7330b79f58695fd7ec9) )
 	ROM_LOAD( "mod_21-1_p0202_82s129.ic12",      0x100, 0x100, CRC(e434128a) SHA1(ef0f6d8daef8b25211095577a182cdf120a272c1) )
 
-	ROM_REGION( 0x200, "mod3", 0 ) // on the CPU sub board, address decoder
-	ROM_LOAD( "mod_3-4_sub_p0318_mmi63s481.bin", 0x000, 0x200, CRC(67a4bbc7) SHA1(441be3a810225813bf2667ddf9b2fdc7de35196e) )
-
 	ROM_REGION( 0x200, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_4-3_p0403_pal16r8.ic29",   0x000, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) ) // Same on all MOD 4/3 PCBs
 	ROM_LOAD( "mod_4-3_a_p0403_pal16r8.ic29", 0x000, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) ) // Same on all MOD 4/3 PCBs
@@ -588,4 +470,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 1987, gryzorm, contra, gryzorm, gryzorm, gryzor_ms_state, init_gryzorm, ROT90, "bootleg (Gaelco / Ervisa)", "Gryzor (Modular System)", MACHINE_SUPPORTS_SAVE )
+GAME( 1987, gryzorm, contra, gryzorm, gryzorm, gryzor_ms_state, empty_init, ROT90, "bootleg (Gaelco / Ervisa)", "Gryzor (Modular System)", MACHINE_SUPPORTS_SAVE )

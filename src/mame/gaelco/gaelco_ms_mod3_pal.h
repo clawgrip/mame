@@ -14,7 +14,6 @@ public:
 	gaelco_ms_mod3_pal_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
 
 	// levels of the registered outputs, pins 17-20 in bits 0-3
-	auto outputs_callback() { return m_outputs_cb.bind(); }
 	u8 outputs() const { return ~m_regs & 0x0f; }
 
 	// a CPU write to the bank latch area
@@ -31,7 +30,6 @@ private:
 	void clock_registers(u32 inputs);
 
 	required_region_ptr<u8> m_fuses;
-	devcb_write8 m_outputs_cb;
 
 	// the pins each product term needs high or low, one bit per pin
 	std::array<u32, 40> m_high;
