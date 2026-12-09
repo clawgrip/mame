@@ -34,6 +34,10 @@
     The visible area is smaller than the one of the original game (296 x 240), so the program moves the
     weapon bar from text column 1 to 4. Its text is then all in columns 4-35 and rows 3-30.
 
+    The program never flips the screen: as slapfighb1's, it only sets the flip output of the original
+    game's latch off at boot (I/O port 3), the flip screen switch just moves the playfield and the
+    sprites, and the sound program passes the cabinet switch as upright.
+
     TODO:
     - check that the INT and NMI pins are joined, the photos of the sub board aren't clear;
     - positions: the fitted ones of the MOD 4 and MOD 51 boards (see those devices) cut 2 pixels and one
@@ -42,7 +46,6 @@
       board would tell: the top line of its crosshatch is at the edge of the picture with the corrections
       and 2 pixels below it without them;
     - MOD 1 interrupt source;
-    - flip screen, which the program supports;
     - derive from slapfght_state (slapfght.cpp) once all the common points and differences are verified.
 */
 
@@ -397,7 +400,6 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 
 	ls259_device &mainlatch(LS259(config, "mainlatch"));
 	mainlatch.q_out_cb<0>().set(FUNC(slapfght_ms_state::sound_reset_w));
-	//mainlatch.q_out_cb<1>().set(FUNC(slapfght_ms_state::flipscreen_w));
 
 	// video hardware
 	SCREEN(config, m_screen);
@@ -501,4 +503,4 @@ void slapfght_ms_state::init_decryption()
 } // anonymous namespace
 
 
-GAME( 199?, slapfighm, alcon, slapfighm, slapfighm, slapfght_ms_state, init_decryption, ROT270, "bootleg (Gaelco / Ervisa)", "Slap Fight (Modular System)", MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
+GAME( 199?, slapfighm, alcon, slapfighm, slapfighm, slapfght_ms_state, init_decryption, ROT270, "bootleg (Gaelco / Ervisa)", "Slap Fight (Modular System)", MACHINE_SUPPORTS_SAVE )

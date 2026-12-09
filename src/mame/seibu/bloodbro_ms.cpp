@@ -20,9 +20,14 @@
 
     PCBs pictures and dip listing are available at: http://www.recreativas.org/modular-system-blood-bros-4316-gaelco-sa
 
+    The sound program plays the original game's OKI samples as 4 kHz ADPCM from its own EPROM, which they fill:
+    most are cut short, command 0x5d (sample 0x0e of the original) has none and command 0x3a plays sample 0x18
+    instead of 0x04.
+
 TODO:
-- not sure if MSM5205 is playing all sounds it should
-- sprite / tilemap priorities
+- sprite priority: the program puts the sprites that the original game draws behind the foreground in palette
+  slots 12-15; nothing seen on the boards uses them, the MOD 51/1 expansion socket is empty and the MOD 21/1
+  mixes the layers in a fixed order
 */
 
 
@@ -319,7 +324,7 @@ void bloodbro_ms_state::bloodbrom(machine_config &config)
 
 	GAELCO_MS_MOD1_ADPCM(config, m_mod1, 4'000'000); // unknown, no crystal on the board
 	m_mod1->set_ym_clock(1'193'182); // unknown, gives the pitch of the original game (an octave lower)
-	m_mod1->set_adpcm_prescaler(msm5205_device::S96_4B); // unverified
+	m_mod1->set_adpcm_prescaler(msm5205_device::S96_4B); // the samples are the original game's resampled to 4 kHz
 	m_mod1->in_callback<0>().set_ioport("IN0");
 	m_mod1->in_callback<1>().set_ioport("IN1");
 	m_mod1->in_callback<2>().set_ioport("SW2");

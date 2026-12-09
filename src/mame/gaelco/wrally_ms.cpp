@@ -25,8 +25,6 @@
     TODO:
     - Sound implementation may not be totally correct (although regular Modular sound seems
       completely unused)
-    - Wheel support
-    - Dipswitches
     - Identify unimplemented video registers
     - What is the point in the 'overlay' ROM? it contains a valid boot vector, unlike the
       main program ROMs, but otherwise doesn't work with this hardware setup.  A similar
@@ -67,6 +65,7 @@ public:
 		, m_prgbank(*this,"prgbank")
 		, m_okibank(*this, "okibank")
 		, m_oki(*this,"oki")
+		, m_wheel(*this, "WHEEL")
 	{ }
 
 	void wrally_ms(machine_config &config) ATTR_COLD;
@@ -86,6 +85,7 @@ private:
 	required_memory_bank m_prgbank;
 	required_memory_bank m_okibank;
 	required_device<okim6295_device> m_oki;
+	required_ioport m_wheel;
 
 	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
@@ -133,6 +133,8 @@ void wrally_ms_state::wrally_ms_map(address_map &map)
 	map(0x3c0000, 0x3c000f).rw(m_mod7, FUNC(gaelco_ms_mod7_device::regs_r), FUNC(gaelco_ms_mod7_device::regs_w));
 
 	map(0x400000, 0x40000f).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_r), FUNC(gaelco_ms_mod9_device_base::io16_w));
+	// the 8-bit position counter of the wheel on the VOLANTE MODULAR board, at a select the MOD 9/2 leaves free
+	map(0x400004, 0x400005).lr16(NAME([this] () -> u16 { return m_wheel->read() * 0x0101; }));
 
 	map(0x600081, 0x600081).mirror(0x100).rw("oki", FUNC(okim6295_device::read), FUNC(okim6295_device::write));
 	map(0x600101, 0x600101).w(FUNC(wrally_ms_state::okim6295_bankswitch_w));
@@ -151,12 +153,8 @@ static INPUT_PORTS_START( wrally_ms )
 
 	// on the MOD 9/2 board
 	PORT_START("DSW1")
-	PORT_DIPNAME( 0x01, 0x01, DEF_STR( Unknown ) ) PORT_DIPLOCATION("SW1:1")
-	PORT_DIPSETTING(    0x01, DEF_STR( Off ) )
-	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
-	PORT_DIPNAME( 0x02, 0x02, DEF_STR( Unknown ) ) PORT_DIPLOCATION("SW1:2")
-	PORT_DIPSETTING(    0x02, DEF_STR( Off ) )
-	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
+	PORT_DIPUNUSED_DIPLOC( 0x01, 0x01, "SW1:1" )
+	PORT_DIPUNUSED_DIPLOC( 0x02, 0x02, "SW1:2" )
 	PORT_DIPNAME( 0x1c, 0x1c, DEF_STR( Coin_B ) ) PORT_DIPLOCATION("SW1:3,4,5")
 	PORT_DIPSETTING(    0x08, DEF_STR( 6C_1C ) )
 	PORT_DIPSETTING(    0x18, DEF_STR( 5C_1C ) )
@@ -178,27 +176,23 @@ static INPUT_PORTS_START( wrally_ms )
 
 	PORT_START("DSW2")
 	PORT_SERVICE_DIPLOC( 0x01, IP_ACTIVE_LOW, "SW2:1" )
-	PORT_DIPNAME( 0x02, 0x02, DEF_STR( Unknown ) ) PORT_DIPLOCATION("SW2:2")
-	PORT_DIPSETTING(    0x02, DEF_STR( Off ) )
-	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
-	PORT_DIPNAME( 0x04, 0x04, DEF_STR( Unknown ) ) PORT_DIPLOCATION("SW2:3")
-	PORT_DIPSETTING(    0x04, DEF_STR( Off ) )
-	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
-	PORT_DIPNAME( 0x08, 0x08, DEF_STR( Unknown ) ) PORT_DIPLOCATION("SW2:4")
-	PORT_DIPSETTING(    0x08, DEF_STR( Off ) )
-	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
-	PORT_DIPNAME( 0x10, 0x10, DEF_STR( Unknown ) ) PORT_DIPLOCATION("SW2:5")
-	PORT_DIPSETTING(    0x10, DEF_STR( Off ) )
-	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
-	PORT_DIPNAME( 0x20, 0x00, "Control Type" ) PORT_DIPLOCATION("SW2:6") // currently locks up after a few seconds of gameplay with wheel
+	PORT_DIPUNUSED_DIPLOC( 0x02, 0x02, "SW2:2" )
+	PORT_DIPUNUSED_DIPLOC( 0x04, 0x04, "SW2:3" )
+	PORT_DIPUNUSED_DIPLOC( 0x08, 0x08, "SW2:4" )
+	PORT_DIPUNUSED_DIPLOC( 0x10, 0x10, "SW2:5" )
+	PORT_DIPNAME( 0x20, 0x00, "Control Type" ) PORT_DIPLOCATION("SW2:6")
 	PORT_DIPSETTING(    0x20, "Wheel" )
 	PORT_DIPSETTING(    0x00, "Joystick" )
-	PORT_DIPNAME( 0x40, 0x40, DEF_STR( Unknown ) ) PORT_DIPLOCATION("SW2:7")
-	PORT_DIPSETTING(    0x40, DEF_STR( Off ) )
-	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
-	PORT_DIPNAME( 0x80, 0x80, DEF_STR( Unknown ) )  PORT_DIPLOCATION("SW2:8")
-	PORT_DIPSETTING(    0x80, DEF_STR( Off ) )
-	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
+	// the level the difficulty starts from, which the game raises as it goes on; the same four levels as the original game
+	PORT_DIPNAME( 0xc0, 0xc0, DEF_STR( Difficulty ) ) PORT_DIPLOCATION("SW2:7,8")
+	PORT_DIPSETTING(    0x00, DEF_STR( Easy ) )
+	PORT_DIPSETTING(    0x40, DEF_STR( Normal ) )
+	PORT_DIPSETTING(    0x80, DEF_STR( Hard ) )
+	PORT_DIPSETTING(    0xc0, DEF_STR( Hardest ) )
+
+	// on the VOLANTE MODULAR board; the program takes the counter going down for a right turn
+	PORT_START("WHEEL")
+	PORT_BIT( 0xff, 0x00, IPT_DIAL ) PORT_SENSITIVITY(70) PORT_KEYDELTA(10) PORT_REVERSE PORT_CONDITION("DSW2", 0x20, EQUALS, 0x20)
 INPUT_PORTS_END
 
 static const gfx_layout tiles16x16x4_layout =

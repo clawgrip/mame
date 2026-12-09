@@ -13,19 +13,13 @@
     * switching from YM3812 to a double YM2203 setup;
 
     TODO:
-    - Subclass with tokib_state in toki.cpp driver;
-    - Sound needs improvements:
-        * meaning of port A/B of the two YMs;
-        * MSM playback;
-        * improve comms;
-        * ROM bank;
-        * One of the above for the scratchy sounds that happens from time to time;
-        * Mixing;
-    - Ranking screen has wrong colors, btanb?
     - "bajo licencia" -> "under license" ... from whoever developed Modular System or TAD itself?
 
     NOTES:
     PCB lacks raster effect on title screen (like toki bootlegs)
+    Where tokib writes the title screen raster scroll, this program calls a routine that rewrites the MODULAR SYSTEM
+    text, which makes the title loop longer than a frame: during the first 6 seconds of the title screen the program
+    only checks the START presses of every other frame and misses about four in ten.
 
     BOARDS
 
@@ -495,6 +489,7 @@ void toki_ms_state::tokim(machine_config &config)
 
 	GAELCO_MS_MOD1_ADPCM(config, m_mod1, 4'000'000); // unknown, no crystal on the board
 	m_mod1->set_ym_clock(1'193'182); // unknown, gives the pitch (an octave lower) and tempo of the original game
+	m_mod1->set_adpcm_prescaler(msm5205_device::S96_4B); // the samples are the original game's resampled to 4 kHz
 	m_mod1->in_callback<0>().set_ioport("IN0");
 	m_mod1->in_callback<1>().set_ioport("IN1");
 	m_mod1->in_callback<2>().set_ioport("SW2");
@@ -583,4 +578,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 1991, tokim, toki, tokim, tokim, toki_ms_state, empty_init, ROT0, "bootleg", "Toki (Modular System)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
+GAME( 1991, tokim, toki, tokim, tokim, toki_ms_state, empty_init, ROT0, "bootleg", "Toki (Modular System)", MACHINE_SUPPORTS_SAVE )

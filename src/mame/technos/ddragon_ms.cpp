@@ -34,7 +34,9 @@
 
     TODO:
     - interrupts: one vblank interrupt for both CPUs, acknowledged by the first one, fits the programs
-    - flip screen: the second CPU can mirror the sprites, unknown for the MOD 4 boards
+    - flip screen: the flip bit of the original game (0x3808 bit 2) only reaches 0x2801, the background
+      board's X scroll high byte, which the second CPU computes from 0x3808 and 0x3809; unknown whether the
+      board takes it. The second CPU mirrors the sprites of each object by the way it faces, never the screen
 */
 
 

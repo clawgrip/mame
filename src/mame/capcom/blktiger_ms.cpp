@@ -34,8 +34,8 @@
     Every frame the program copies the sprite list of the original game to the sprite board, with the Y
     position counted from the bottom and attribute bit 4 inverted.
 
-    TODO:
-    - flip screen
+    The sound program passes the flip screen switch of the original game always off and its cabinet
+    switch always upright, so the program never flips the screen.
 */
 
 
@@ -325,7 +325,7 @@ void blktiger_ms_state::tx_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
 static INPUT_PORTS_START( blktigerm )
 	PORT_INCLUDE( gaelco_ms_mod1 )
 
-	PORT_START("SW1") // MOD 1 YM2203 #2 port B, the sound program sets bits 6-7
+	PORT_START("SW1") // MOD 1 YM2203 #2 port B, the sound program sets bits 6-7 (flip screen and test mode off)
 	PORT_DIPNAME( 0x07, 0x07, DEF_STR( Coin_A ) ) PORT_DIPLOCATION("SW1:8,7,6")
 	PORT_DIPSETTING(    0x00, DEF_STR( 4C_1C ) )
 	PORT_DIPSETTING(    0x01, DEF_STR( 3C_1C ) )
@@ -347,7 +347,7 @@ static INPUT_PORTS_START( blktigerm )
 	PORT_DIPUNUSED_DIPLOC( 0x40, 0x40, "SW1:2" )
 	PORT_DIPUNUSED_DIPLOC( 0x80, 0x80, "SW1:1" )
 
-	PORT_START("SW2") // MOD 1 YM2203 #2 port A, the sound program clears bit 7
+	PORT_START("SW2") // MOD 1 YM2203 #2 port A, the sound program clears bit 7 (upright cabinet)
 	PORT_DIPNAME( 0x03, 0x03, DEF_STR( Lives ) ) PORT_DIPLOCATION("SW2:8,7")
 	PORT_DIPSETTING(    0x02, "2" )
 	PORT_DIPSETTING(    0x03, "3" )

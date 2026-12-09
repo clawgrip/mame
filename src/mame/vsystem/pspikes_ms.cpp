@@ -20,10 +20,10 @@
     TODO:
     - sound
     - positions: the fitted ones of the MOD 4 and MOD 51 boards (see those devices) put the layer 2
-      pixels right and the sprites 4 pixels right and 6 lines up, the players above the court; the
-      corrections keep the alignment of the original game. Of the other games with horizontal PROM 204,
-      Last Duel needs other corrections and Legend of Hero Tonma none, the reason is unknown. The sprite
-      list decoding is unsure too: some sprite texts come out garbled, also on pspikesb
+      pixels right and the sprites a pixel right and 2 lines down; the corrections keep the alignment of
+      the original game, as the program converts it, and hide the sprites the program parks at Y 0xf8.
+      Of the other games with horizontal PROM 204, Last Duel needs other corrections and Legend of Hero
+      Tonma none, the reason is unknown
 */
 
 
@@ -262,7 +262,7 @@ void pspikes_ms_state::pspikesm(machine_config &config)
 
 	GAELCO_MS_MOD51(config, m_mod51);
 	m_mod51->set_timing(m_mod21);
-	m_mod51->set_position_correction(-4, 6); // see the TODO
+	m_mod51->set_position_correction(-1, -2); // see the TODO
 	m_mod51->set_list(256, 0x400, true);
 	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(pspikes_ms_state::sprite_cb));
@@ -341,4 +341,4 @@ ROM_END
 } // anonymous namespace
 
 
-GAME( 199?, pspikesm, pspikes, pspikesm, pspikesm, pspikes_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Power Spikes (Modular System)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
+GAME( 199?, pspikesm, pspikes, pspikesm, pspikesm, pspikes_ms_state, empty_init, ROT0, "bootleg (Gaelco / Ervisa)", "Power Spikes (Modular System)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
