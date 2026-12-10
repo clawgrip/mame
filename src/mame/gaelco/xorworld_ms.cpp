@@ -20,14 +20,15 @@
     quite similar to splash_ms.cpp but without the extra bitmap layer and CPU driving it
 
     The service mode shows the DIP switches of the original game, but the program takes coin B from
-    SW1:4-6, the credits to start from SW1:7 and the difficulty from SW2:6,7. With SW1:4 on, the sound
-    code of the original game also plays in the demo.
+    SW1:4-6, the credits to start from SW1:7 and the difficulty from SW2:6,7. Its text is in colour
+    0x15, which holds game colours, and the program marks the settings by writing a colour into bits
+    12-15 of their tile codes, where the original game's board takes it, so they show other tiles.
+    With SW1:4 on, the sound code of the original game also plays in the demo.
 
     The note table of the music is tuned for a YM3812 at 3.75 MHz, so the 4 MHz of the MOD 9/2 board
     plays it 112 cents sharp. The program keeps the M5205 in reset.
 
     TODO:
-     - service mode colours are broken (probably due to being a prototype?)
      - the MOD 9/2 GAL isn't dumped: with Big Karnak's the picture is 320 pixels wide, 64 more than the
        original game, and the sprites of code 0 the program leaves at Y 0xf8 and X 0x100 show at the top
 

@@ -268,10 +268,10 @@ void raiden_ms_state::raidenm_map(address_map &map)
 	map(0x0b000, 0x0b00f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
 
 	map(0x0c000, 0x0cfff).rw(m_mod4[2], FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x0d800, 0x0dfff).ram().share("spriteram");
+	map(0x0d800, 0x0dfff).ram().share(m_spriteram);
 
-	map(0x0f100, 0x0f103).ram().share("scrollram1");
-	map(0x0f900, 0x0f903).ram().share("scrollram2");
+	map(0x0f100, 0x0f103).ram().share(m_scrollram1);
+	map(0x0f900, 0x0f903).ram().share(m_scrollram2);
 
 	map(0xa0000, 0xfffff).rom();
 }

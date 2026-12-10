@@ -118,10 +118,10 @@ u32 wrally_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, 
 
 void wrally_ms_state::wrally_ms_map(address_map &map)
 {
-	map(0x000000, 0x01ffff).bankr("prgbank");
+	map(0x000000, 0x01ffff).bankr(m_prgbank);
 	map(0x020000, 0x0fffff).rom().region("maincpu", 0x20000).nopw(); // sometimes writes to the ROM area (code bug?)
 
-	map(0x100000, 0x1007ff).ram().share("spriteram");
+	map(0x100000, 0x1007ff).ram().share(m_spriteram);
 
 	map(0x200000, 0x200fff).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_r), FUNC(gaelco_ms_mod9_device_base::palette_w));
 
@@ -136,7 +136,7 @@ void wrally_ms_state::wrally_ms_map(address_map &map)
 	// the 8-bit position counter of the wheel on the VOLANTE MODULAR board, at a select the MOD 9/2 leaves free
 	map(0x400004, 0x400005).lr16(NAME([this] () -> u16 { return m_wheel->read() * 0x0101; }));
 
-	map(0x600081, 0x600081).mirror(0x100).rw("oki", FUNC(okim6295_device::read), FUNC(okim6295_device::write));
+	map(0x600081, 0x600081).mirror(0x100).rw(m_oki, FUNC(okim6295_device::read), FUNC(okim6295_device::write));
 	map(0x600101, 0x600101).w(FUNC(wrally_ms_state::okim6295_bankswitch_w));
 	map(0xff0000, 0xffffff).ram();
 }
