@@ -30,16 +30,19 @@
     first visible pixel, and its top line is 241 - Y lines after the end of
     the vertical sync pulse, the lines the MOD 4 boards count from: 225 - Y
     lines below the first visible line with vertical PROM 202, 233 - Y with
-    205. The lines count modulo 256, as the bottom of Secret Agent's title
-    shows. With horizontal PROMs 201, 206, 210 and 211 this matches the
-    original games within a pixel horizontally and 2 lines vertically on
-    Bad Lands, Black Tiger, Blood Bros., Cabal, Gryzor, Raiden, Secret
-    Agent, Shadow Warriors and Toki, and puts the sprites on the ground of
-    Dragon Ninja and Fighting Fantasy. With PROM 204 it matches Legend of
-    Hero Tonma exactly and Power Spikes within the same margins, which its
-    driver corrects, but not Last Duel, whose driver sets corrections like
-    Twin Cobra's (207). With vertical PROM 203 the pictures of all the
-    boards sit a line higher (see gaelco_ms_mod21.cpp).
+    205, where the entries some programs park at Y 0xf8 show their last row
+    on the first visible line. The lines count modulo 256, as the bottom of
+    Secret Agent's title shows. With horizontal PROMs 201, 206, 210 and 211
+    this matches the original games within a pixel horizontally and 2 lines
+    vertically on Bad Lands, Black Tiger, Blood Bros., Cabal, Double Dragon,
+    Fighting Fantasy, Gryzor, Raiden, Secret Agent, Shadow Warriors and
+    Toki, and vertically on Dragon Ninja and on Automat against Robocop,
+    whose programs write X origins 3 and 4 lower than Fighting Fantasy's
+    and put the sprites that many pixels further right. With PROM 204 it
+    matches Legend of Hero Tonma exactly and Power Spikes within the same
+    margins, which its driver corrects, but not Last Duel, whose driver sets
+    corrections like Twin Cobra's (207). With vertical PROM 203 the pictures
+    of all the boards sit a line higher (see gaelco_ms_mod21.cpp).
     In the cages with a GAL sync generator, whose pin 17 is the vertical
     sync of the boards (see gaelco_ms_timing.cpp), it gives the positions
     fitted for Gals Panic exactly, and aligns the sprites with the tile
