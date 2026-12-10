@@ -488,7 +488,7 @@ void raiden_ms_state::raidenm(machine_config &config)
 
 	GAELCO_MS_MOD1_ADPCM(config, m_mod1, 4'000'000); // unknown, no crystal on the board
 	m_mod1->set_ym_clock(1'193'182); // unknown, gives the pitch (an octave lower) and tempo of the original game
-	m_mod1->set_adpcm_prescaler(msm5205_device::S96_4B); // unverified
+	m_mod1->set_adpcm_prescaler(msm5205_device::S96_4B); // the samples are the original game's resampled to 4 kHz
 	m_mod1->in_callback<0>().set_ioport("IN0");
 	m_mod1->in_callback<1>().set_ioport("IN1");
 	m_mod1->in_callback<2>().set_ioport("SW2");
