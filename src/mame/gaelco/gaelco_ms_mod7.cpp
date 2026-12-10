@@ -50,14 +50,17 @@
     the counters run against. Fitted to the games, with no schematics: the
     map line is the number of lines from the end of the vertical sync pulse,
     minus the register and 1, and the map pixel the number of pixels from
-    the start of the horizontal blank, minus the register and 16, 18 or 14,
-    depending on the layer, plus 3 in the cages with a MOD 21/1 board (see
-    gaelco_ms_mod21.cpp). The programs make up for the differences between
-    the layers: when the layers don't scroll, the X registers hold 2, 0 and
-    4 on Iron Balls, 0, -2 and 2 on World Rally and Xor World, and 51, 49
-    and 53 on Shadow Warriors. This aligns the layers with the sprites as a
-    real Iron Balls board does, and as the original games do on Big Karnak,
-    Splash, World Rally and Shadow Warriors.
+    the start of the horizontal blank, minus the register, 12 and twice the
+    layer's code on IC7, IC54 and IC55 (16, 18 and 14 in all for layers 0, 1
+    and 2), plus 3 in the cages with a MOD 21/1 board (see
+    gaelco_ms_mod21.cpp). The PLDs take the layers in turn, in the order of
+    their codes, 2 pixels each, IC44 a code earlier than the others. The
+    programs make up for the differences between the layers: when the layers
+    don't scroll, the X registers hold 2, 0 and 4 on Iron Balls, 0, -2 and 2
+    on World Rally and Xor World, and 51, 49 and 53 on Shadow Warriors. This
+    aligns the layers with the sprites as a real Iron Balls board does, and
+    as the original games do on Big Karnak, Splash, World Rally and Shadow
+    Warriors.
 
     The region holds the PLDs every 0x200 bytes, in the order of their
     positions: IC7, IC9, IC44, IC54, IC55 and IC59.
@@ -91,6 +94,9 @@ constexpr u32 LINES_UNUSED_HIGH = 0x18000000; // fifth colour line and priority
 
 // RAM area or layer 0, 1 or 2 as the PLDs take it
 constexpr u32 select_code(u32 which) { return (which + 1) % 3; }
+
+// layer 0, 1 or 2 as IC7, IC54 and IC55 take it, a code after IC44
+constexpr u32 layer_code(u32 which) { return select_code(which) + 1; }
 
 // layer code inputs of the GAL20V8s
 constexpr u32 layer_pins(u32 code) { return (BIT(code, 1) << 23) | (BIT(code, 0) << 14); }
@@ -153,9 +159,11 @@ void gaelco_ms_mod7_device::device_start()
 	screen().register_screen_bitmap(m_sprites);
 
 	// the map pixel and line at the first visible ones when the registers hold 0
-	constexpr s8 LAYER_X[] = { -16, -18, -14 };
 	for (u32 i = 0; i < m_layer.size(); i++)
-		m_layer[i].scroll_x += m_timing->hblank_to_visible() + m_timing->tilemap_lead() - m_timing->origin_x() + LAYER_X[i];
+	{
+		int const delay = 12 + 2 * layer_code(i);
+		m_layer[i].scroll_x += m_timing->hblank_to_visible() + m_timing->tilemap_lead() - m_timing->origin_x() - delay;
+	}
 	m_scroll_y = m_timing->vsync_to_visible() - m_timing->origin_y() - 1;
 
 	save_item(NAME(m_regs));
@@ -236,7 +244,7 @@ void gaelco_ms_mod7_device::start_formats()
 	for (u32 i = 0; i < m_layer.size(); i++)
 	{
 		auto const lines =
-				[&ic7, &ic54, &ic55, code = select_code(i) + 1] (u8 code_high, u8 attr_low, u8 attr_high) -> u32
+				[&ic7, &ic54, &ic55, code = layer_code(i)] (u8 code_high, u8 attr_low, u8 attr_high) -> u32
 				{
 					u8 const bytes[] = { 0, attr_high, attr_low, code_high };
 					for (u32 step = 1; step <= 3; step++)
