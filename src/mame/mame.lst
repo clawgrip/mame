@@ -19530,9 +19530,6 @@ smashdrv
 smashdrvb
 smashdrvs
 
-@source:gaelco/bigkarnk_ms.cpp
-bigkarnkm
-
 @source:gaelco/blmbycar.cpp
 blmbycar
 blmbycaru
@@ -19649,6 +19646,15 @@ surfplnt30
 surfplnt31
 surfplnt40
 
+@source:gaelco/gaelco_ms.cpp
+bigkarnkm
+ironballm
+splashm
+splashma
+wrallym
+xorworldm
+xorworldma
+
 @source:gaelco/gaelcopc.cpp
 rriders
 tokyocop
@@ -19683,9 +19689,6 @@ goldartppt
 goldartpt
 goldartpuk
 goldartuk
-
-@source:gaelco/ironball_ms.cpp
-ironballm
 
 @source:gaelco/lotoplay.cpp
 lotoplay
@@ -19770,10 +19773,6 @@ splash12
 splashkr
 splashna
 
-@source:gaelco/splash_ms.cpp
-splashm
-splashma
-
 @source:gaelco/sralslot.cpp
 sralslot
 sralslota
@@ -19806,16 +19805,9 @@ wrallyc
 wrallyd
 wrallye
 
-@source:gaelco/wrally_ms.cpp
-wrallym
-
 @source:gaelco/xorworld.cpp
 xorworld
 xorworlda
-
-@source:gaelco/xorworld_ms.cpp
-xorworldm
-xorworldma
 
 @source:galaxian/119.cpp
 119
