@@ -81,6 +81,8 @@
 
 #include "screen.h"
 
+#include <algorithm>
+
 
 namespace {
 
@@ -117,6 +119,9 @@ constexpr u32 MIX_ENTRIES = 1 << 16;
 enum : u8 { MIX_LAYER0, MIX_LAYER1, MIX_LAYER2, MIX_SPRITE, MIX_BLACK };
 
 constexpr u16 NO_SPRITE = 0xffff;
+
+// most pixels mix() takes at a time
+constexpr u32 MIX_RUN = 256;
 
 } // anonymous namespace
 
@@ -370,35 +375,53 @@ void gaelco_ms_mod7_device::mix(bitmap_ind16 &bitmap, const rectangle &cliprect,
 	bitmap_ind16 const &pixmap1 = tilemap1.pixmap();
 	bitmap_ind16 const &pixmap2 = tilemap2.pixmap();
 	int const scrollx0 = tilemap0.scrollx(), scrollx1 = tilemap1.scrollx(), scrollx2 = tilemap2.scrollx();
-	u32 const xmask0 = tilemap0.width() - 1, xmask1 = tilemap1.width() - 1, xmask2 = tilemap2.width() - 1;
+	u32 const width0 = tilemap0.width(), width1 = tilemap1.width(), width2 = tilemap2.width();
 	u16 const base0 = m_layer[0].color_base;
 	u16 const base2 = m_layer[2].color_base;
 	u32 const reg = (m_ic9_register_pin && (BIT(m_regs[m_ic9_register], m_ic9_register_bit) != m_ic9_register_inverted)) ? MIX_REGISTER : 0;
-	u16 const black = m_mod8->palette().black_pen();
+	u8 const *const mixer = m_mixer.get();
+
+	// a run of pixels at a time, in which no layer wraps around: the mixer table indices, then the pixels IC9 shows
+	u16 indices[MIX_RUN], blacks[MIX_RUN];
+	std::fill_n(blacks, MIX_RUN, m_mod8->palette().black_pen());
 
 	for (int y = cliprect.top(); y <= cliprect.bottom(); y++)
 	{
 		u32 const row0 = (y + tilemap0.scrolly()) & (tilemap0.height() - 1);
-		u16 const *const pixels0 = &pixmap0.pix(row0);
-		u8 const *const flags0 = &flagsmap0.pix(row0);
-		u16 const *const pixels1 = &pixmap1.pix((y + tilemap1.scrolly()) & (tilemap1.height() - 1));
-		u16 const *const pixels2 = &pixmap2.pix((y + tilemap2.scrolly()) & (tilemap2.height() - 1));
-		u16 const *const other2 = layer2 ? &layer2->pix(y) : nullptr;
-		u16 const *const sprites = &m_sprites.pix(y);
-		u16 *const dest = &bitmap.pix(y);
+		u16 const *const row_pixels0 = &pixmap0.pix(row0);
+		u8 const *const row_flags0 = &flagsmap0.pix(row0);
+		u16 const *const row_pixels1 = &pixmap1.pix((y + tilemap1.scrolly()) & (tilemap1.height() - 1));
+		u16 const *const row_pixels2 = &pixmap2.pix((y + tilemap2.scrolly()) & (tilemap2.height() - 1));
 
-		for (int x = cliprect.left(); x <= cliprect.right(); x++)
+		int x = cliprect.left();
+		while (x <= cliprect.right())
 		{
-			u32 const column0 = (x + scrollx0) & xmask0;
-			u16 const pixel0 = pixels0[column0];
-			u16 const pixel1 = pixels1[(x + scrollx1) & xmask1];
-			u16 const pixel2 = pixels2[(x + scrollx2) & xmask2];
-			u16 const sprite = sprites[x];
-			u32 const index = (pixel0 & 0x0f) | ((flags0[column0] & TILEMAP_PIXEL_CATEGORY_MASK) << 4) | (BIT(pixel0 - base0, 8) << 5) |
-					(u32((pixel1 & 0x0f) != 0x0f) << 6) | (u32((pixel2 & 0x0f) != 0x0f) << 7) | (BIT(pixel2 - base2, 8) << 8) |
-					((sprite == NO_SPRITE) ? MIX_NO_SPRITE : (((sprite - sprite_base) & 0x1f0) << (MIX_SPRITE_SHIFT - 4))) | reg;
-			u16 const shown[] = { pixel0, pixel1, other2 ? other2[x] : pixel2, sprite, black };
-			dest[x] = shown[m_mixer[index]];
+			u32 const column0 = (x + scrollx0) & (width0 - 1);
+			u32 const column1 = (x + scrollx1) & (width1 - 1);
+			u32 const column2 = (x + scrollx2) & (width2 - 1);
+			u32 const count = std::min({ MIX_RUN, u32(cliprect.right() + 1 - x), width0 - column0, width1 - column1, width2 - column2 });
+			u16 const *const pixels0 = &row_pixels0[column0];
+			u8 const *const flags0 = &row_flags0[column0];
+			u16 const *const pixels1 = &row_pixels1[column1];
+			u16 const *const pixels2 = &row_pixels2[column2];
+			u16 const *const sprites = &m_sprites.pix(y, x);
+			u16 *const dest = &bitmap.pix(y, x);
+
+			for (u32 i = 0; i < count; i++)
+			{
+				u16 const pixel0 = pixels0[i];
+				u16 const pixel2 = pixels2[i];
+				u16 const sprite = sprites[i];
+				indices[i] = (pixel0 & 0x0f) | ((flags0[i] & TILEMAP_PIXEL_CATEGORY_MASK) << 4) | (BIT(u16(pixel0 - base0), 8) << 5) |
+						(u32((pixels1[i] & 0x0f) != 0x0f) << 6) | (u32((pixel2 & 0x0f) != 0x0f) << 7) | (BIT(u16(pixel2 - base2), 8) << 8) |
+						((sprite == NO_SPRITE) ? MIX_NO_SPRITE : ((u16(sprite - sprite_base) & 0x1f0) << (MIX_SPRITE_SHIFT - 4))) | reg;
+			}
+
+			u16 const *const shown[] = { pixels0, pixels1, layer2 ? &layer2->pix(y, x) : pixels2, sprites, blacks };
+			for (u32 i = 0; i < count; i++)
+				dest[i] = shown[mixer[indices[i]]][i];
+
+			x += count;
 		}
 	}
 }
