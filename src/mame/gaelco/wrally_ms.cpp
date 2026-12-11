@@ -22,15 +22,6 @@
               socket intended for a YB2151/AY2203 (and another empty YB2151/AY2203 socket).
     VOLANTE MODULAR: (small sub-board) Logic for the driving wheel.
 
-    TODO:
-    - Sound implementation may not be totally correct (although regular Modular sound seems
-      completely unused)
-    - Identify unimplemented video registers
-    - What is the point in the 'overlay' ROM? it contains a valid boot vector, unlike the
-      main program ROMs, but otherwise doesn't work with this hardware setup.  A similar
-      program exists on the glass prototype (probably to communicate with the dev hardware)
-      but that had RAM instead of program ROM for the rest of the game.
-
 ***************************************************************************************************/
 
 #include "emu.h"
@@ -119,7 +110,7 @@ u32 wrally_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, 
 void wrally_ms_state::wrally_ms_map(address_map &map)
 {
 	map(0x000000, 0x01ffff).bankr(m_prgbank);
-	map(0x020000, 0x0fffff).rom().region("maincpu", 0x20000).nopw(); // sometimes writes to the ROM area (code bug?)
+	map(0x020000, 0x0fffff).rom().region("maincpu", 0x20000).nopw(); // the sprite hiding loop at 0x3e84 can run past the start of the sprite list
 
 	map(0x100000, 0x1007ff).ram().share(m_spriteram);
 
@@ -128,8 +119,9 @@ void wrally_ms_state::wrally_ms_map(address_map &map)
 	map(0x300000, 0x301fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<0>), FUNC(gaelco_ms_mod7_device::ram_w<0>));
 	map(0x340000, 0x341fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>));
 	map(0x380000, 0x381fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<2>), FUNC(gaelco_ms_mod7_device::ram_w<2>));
-	// sometimes writes to 382000, 382002 (code bug?)
+	// the tile block copy at 0xd252 doesn't clip: a block from column 61 of the last row puts a tile at 0x382000
 
+	// registers 4 and 5 only get their boot values, 0x8000 and 0
 	map(0x3c0000, 0x3c000f).rw(m_mod7, FUNC(gaelco_ms_mod7_device::regs_r), FUNC(gaelco_ms_mod7_device::regs_w));
 
 	map(0x400000, 0x40000f).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_r), FUNC(gaelco_ms_mod9_device_base::io16_w));
@@ -215,7 +207,7 @@ void wrally_ms_state::machine_start()
 	m_prgbank->configure_entry(0, memregion("maincpu")->base());
 	m_prgbank->configure_entry(1, memregion("maincpu")->base() + 0x100000);
 	m_prgbank->set_entry(0);
-	//m_prgbank->set_entry(1); // use overlay ROM instead (doesn't upload a valid palette?)
+	//m_prgbank->set_entry(1); // the PDS ROMs instead: another build, which doesn't run with z1-z3
 
 	m_okibank->configure_entries(0, 16, memregion("oki")->base(), 0x10000);
 }
@@ -263,6 +255,7 @@ void wrally_ms_state::wrally_ms(machine_config &config)
 	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(wrally_ms_state::sprite_cb));
 
+	// the original game's samples and banking, except banks 9 and 11 and four phrases
 	OKIM6295(config, m_oki, 1_MHz_XTAL, okim6295_device::PIN7_HIGH); // PIN 7 seems like it's not connected to anything at all
 	m_oki->set_addrmap(0, &wrally_ms_state::oki_map);
 	m_oki->add_route(ALL_OUTPUTS, "mono", 0.7);
@@ -273,7 +266,7 @@ ROM_START( wrallym )
 	// These were a row of 8 ROMs next to the M68000, they appear to form the start of the code, but the initial boot vector is wrong
 	ROM_LOAD16_BYTE( "mod_6-esp-2_z0_e_25-11_27c1001.u8", 0x000000, 0x020000, CRC(a0d200eb) SHA1(fbca9b84d8b010aa0bfb546ddf366ec9812f0bb5) )
 	ROM_LOAD16_BYTE( "mod_6-esp-2_z0_o_25-11_27c1001.u7", 0x000001, 0x020000, CRC(4113a030) SHA1(e6cac2b0e97ec7f15610aa72198a575631b937f6) )
-	ROM_FILL( 0x06, 1, 0x24 ) // fix the boot vector as we're using this set of program ROMs
+	ROM_FILL( 0x06, 1, 0x24 ) // the reset vector (0xb200) points inside an instruction; the program starts at 0x2400
 
 	// FIXED BITS (0xxxxxxx) on z1_e - but intentional? 15-bit data tables?
 	ROM_LOAD16_BYTE( "mod_6-esp-2_z1_e_25-11_27c1001.u36", 0x040000, 0x020000, CRC(4346b650) SHA1(a0feca5d9d93af2548b59c11032384703d432a30) )
@@ -286,9 +279,10 @@ ROM_START( wrallym )
 	ROM_LOAD16_BYTE( "mod_6-esp-2_z3_e_25-11_27c1001.u38", 0x0c0000, 0x020000, CRC(b274f9b1) SHA1(bf47c903e8f535d2cbcbbeb8592c5d68ca2d7e40) )
 	ROM_LOAD16_BYTE( "mod_6-esp-2_z3_o_25-11_27c1001.u35", 0x0c0001, 0x020000, CRC(8ea3bad5) SHA1(7470ff853ba0c419adf1164416c9e62ef78a50b2) )
 
-	// Does this act as an overlay? It's basically the same as the above, but with a valid boot vector and some other changes.
-	// Was found on the PCB just above the 8 loaded previously
-	// running these however just results in bad palette uploads for test mode and a crash outside of that
+	// Found on the PCB just above the 8 loaded previously: the same development system code up to 0x23ff ("PDS ON", RAM
+	// test, exception reports) with a valid reset vector, then the first 128 KB of another build of the game, whose RAM
+	// variables and data addresses differ, so it doesn't run with the ROMs above. The glass prototype has a similar
+	// program (probably to communicate with the development hardware), with RAM instead of program ROM for the rest.
 	ROM_LOAD16_BYTE( "mod_6-esp-2_pds_0_coche_27c512.u6", 0x100000, 0x010000, CRC(362c8f1e) SHA1(013499bf78fc9806f988354ca17e99e9cc2f7f71) )
 	ROM_LOAD16_BYTE( "mod_6-esp-2_pds_1_coche_27c512.u5", 0x100001, 0x010000, CRC(f87e0e9b) SHA1(55eec7612baede958e0abffe426945d85726ffdc) )
 

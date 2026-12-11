@@ -7,7 +7,11 @@
     One scrolling tile layer per board: an 8K x 8 SRAM, up to four EPROMs
     (IC17, IC16, IC15 and IC14), one per bitplane and each shifted out by its
     own 74LS299, a PAL16R8 (P0403 and others) and counters. A long thin sub
-    board, different for each game, connects one edge to the cage.
+    board, different for each game, connects one edge to the cage. The board
+    has no jumpers, and boards with different colour bases carry the same
+    PAL (the three of Secret Agent), so the palette bits above the colour
+    (set_color_base) come from the cage: through that sub board or from the
+    board that mixes the layers.
 
     Tile map entries are 16 bits: usually bits 0-11 tile and bits 12-15
     colour, but some games split them differently. 8-bit hosts see the low
