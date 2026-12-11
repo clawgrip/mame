@@ -810,86 +810,36 @@ Note    1x 28x2 edge connector
 
 */
 
-void gaelco2_state::play2000_map(address_map &map)
+/*
+With a blank NVRAM these games wait for a reset password, on a black screen
+except srollnd:
+
+chmppool    HOLD3 HOLD2 HOLD3 HOLD2 HOLD1
+jungleani   HOLD2 HOLD2 HOLD1 HOLD1 HOLD4 HOLD5 START
+luckyclrs   HOLD4 HOLD2 HOLD3 HOLD1 HOLD4, then touch the two white squares
+            to calibrate the touchscreen
+srollnd     HOLD2 HOLD2 HOLD3 HOLD5 HOLD4
+            (service mode HOLD2 HOLD3 HOLD1 HOLD2 HOLD5,
+            advanced options HOLD1 HOLD1 HOLD3 HOLD2 HOLD5)
+*/
+
+void play2000_state::play2000_map(address_map &map)
 {
 	map(0x000000, 0x03ffff).rom();                                                                                         // ROM
 	map(0x100000, 0x100001).portr("IN0");                                                                                  // Coins + other buttons?
 	map(0x110000, 0x110001).portr("IN1");
-	map(0x200000, 0x20ffff).ram().w(FUNC(gaelco2_state::vram_w)).share("spriteram");                                       // Video RAM
+	map(0x120000, 0x120001).portr("IN2");
+	map(0x130000, 0x130001).w(FUNC(play2000_state::outputs_w));
+	map(0x200000, 0x20ffff).ram().w(FUNC(play2000_state::vram_w)).share("spriteram");                                      // Video RAM
 	map(0x202890, 0x2028ff).rw("gaelco", FUNC(gaelco_gae1_device::gaelcosnd_r), FUNC(gaelco_gae1_device::gaelcosnd_w));    // Sound Registers
-	map(0x214000, 0x214fff).ram().w(FUNC(gaelco2_state::palette_w)).share(m_paletteram);                                   // Palette
+	map(0x214000, 0x214fff).ram().w(FUNC(play2000_state::palette_w)).share(m_paletteram);                                  // Palette
 	map(0x215000, 0x217fff).ram();                                                                                         // Written to, but unused?
 	map(0x218000, 0x218003).ram();                                                                                         // Written to, but unused?
-	map(0x218004, 0x218009).ram().w(FUNC(gaelco2_state::vregs_w)).share(m_vregs);                                          // Video Registers
+	map(0x218004, 0x218009).ram().w(FUNC(play2000_state::vregs_w)).share(m_vregs);                                         // Video Registers
 	map(0x21800a, 0x218fff).ram();                                                                                         // Written to, but unused?
 	// map(0x843100, 0x84315e)  ?
 	map(0xfe0000, 0xfe7fff).ram();                                                                                         // Work RAM
 	map(0xfe8000, 0xfeffff).ram().share(m_shareram);                                                                       // Work RAM
-}
-
-u16 gaelco2_state::srollnd_share_sim_r(offs_t offset, u16 mem_mask)
-{
-	u16 ret = m_shareram[offset];
-
-	if (m_maincpu->pc() == 0x0083d0)
-		ret = 0x0000;
-
-	if (m_maincpu->pc() == 0x0085B0)
-		ret = 0x0000;
-
-	if (m_maincpu->pc() == 0x00839e)
-		ret = 0x0000;
-
-	if (m_maincpu->pc() == 0x0035a6)
-		ret = 0x0000;
-
-	if (m_maincpu->pc() == 0x00857e) // after restoring default values (write back to nvram)
-		ret = 0x0000;
-
-
-	// reads a bunch of data (game specific? backup RAM? default backup RAM?) from device (0x180 words - copied to start of RAM)
-	if (m_maincpu->pc() == 0x83da)
-	{
-		ret = 0x0000;
-
-		if (offset == 0x274 / 2)
-		{
-			//  ret = 0x3112; // checked after copy, otherwise you get password? prompt
-
-			// the 'password' for bootup (reset to default values) is stored at 13454 in ROM
-			// sequence value: 0800 0800 1000 4000 2000
-			// default key:    x    x    c    b    v
-
-			// the 'password' in service mode checks the following (stored after above) (anything related to countability or where changing it might clear things)
-			// sequence value: 0800 1000 0400 0800 4000
-			// default key:    x    c    z    x    b
-
-			// 0400 0800 1000 2000 4000  (just a default unused sequence?)
-			// z    x    c    v    b
-
-			// 0400 0400 1000 0800 4000  for advanced internal options in service mode
-			// z    z    c    x   b
-		}
-	}
-
-	if (!machine().side_effects_disabled())
-		logerror("%s: srollnd_share_sim_r %04x: %04x (%04x)\n", machine().describe_context(), offset, ret, mem_mask);
-
-	return ret;
-}
-
-void gaelco2_state::srollnd_share_sim_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	if (m_maincpu->pc() != 0x552)
-		logerror("%s: srollnd_share_sim_w %04x: %04x (%04x)\n", machine().describe_context(), offset, data, mem_mask);
-	COMBINE_DATA(&m_shareram[offset]);
-}
-
-void gaelco2_state::srollnd_map(address_map& map)
-{
-	play2000_map(map);
-
-	map(0xfe8000, 0xfeffff).ram().rw(FUNC(gaelco2_state::srollnd_share_sim_r), FUNC(gaelco2_state::srollnd_share_sim_w)).share(m_shareram);
 }
 
 
@@ -915,6 +865,34 @@ static INPUT_PORTS_START( play2000 )
 	PORT_SERVICE_NO_TOGGLE( 0x0040, IP_ACTIVE_LOW )
 	PORT_BIT( 0x0080, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("Collect") PORT_CODE(KEYCODE_G) // what standard button would this be?
 	PORT_BIT( 0xff00, IP_ACTIVE_LOW, IPT_UNKNOWN )
+
+	PORT_START("IN2")
+	PORT_BIT( 0x0001, IP_ACTIVE_LOW, IPT_UNKNOWN )
+	PORT_BIT( 0x0002, IP_ACTIVE_LOW, IPT_CUSTOM ) PORT_READ_LINE_DEVICE_MEMBER("hopper", FUNC(hopper_device::line_r))
+	PORT_BIT( 0x001c, IP_ACTIVE_LOW, IPT_UNKNOWN )
+	PORT_BIT( 0x0020, IP_ACTIVE_LOW, IPT_CUSTOM ) PORT_READ_LINE_DEVICE_MEMBER("ticket", FUNC(hopper_device::line_r))
+	PORT_BIT( 0xffc0, IP_ACTIVE_LOW, IPT_UNKNOWN )
+INPUT_PORTS_END
+
+static INPUT_PORTS_START( chmppool )
+	PORT_INCLUDE( play2000 )
+
+	PORT_MODIFY("IN1")
+	PORT_BIT( 0x0002, IP_ACTIVE_LOW, IPT_CUSTOM ) PORT_READ_LINE_DEVICE_MEMBER("ticket", FUNC(hopper_device::line_r))
+
+	PORT_MODIFY("IN2")
+	PORT_BIT( 0x0020, IP_ACTIVE_LOW, IPT_SERVICE1 ) PORT_NAME("Setup") // also clears the hopper and ticket errors
+INPUT_PORTS_END
+
+static INPUT_PORTS_START( jungleani )
+	PORT_INCLUDE( play2000 )
+
+	PORT_MODIFY("IN1")
+	PORT_BIT( 0x0008, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("Collect") PORT_CODE(KEYCODE_G)
+	PORT_BIT( 0x0080, IP_ACTIVE_LOW, IPT_SERVICE1 )
+
+	PORT_MODIFY("IN2")
+	PORT_BIT( 0x1000, IP_ACTIVE_LOW, IPT_GAMBLE_KEYOUT ) // pays out the points in tens on the coin out counter, only with ticket and hopper payout disabled
 INPUT_PORTS_END
 
 
@@ -1167,15 +1145,15 @@ ROM_START( jungleani )
 	ROM_LOAD( "pal16l8acn.u17", 0x117, 0x104, NO_DUMP )
 ROM_END
 
-void gaelco2_state::play2000(machine_config &config)
+void play2000_state::play2000_base(machine_config &config)
 {
 	// basic machine hardware
 	M68000(config, m_maincpu, XTAL(11'059'200));     // or from the 34MHz? (34MHz drives the CG-1V-149 PLD?)
-	m_maincpu->set_addrmap(AS_PROGRAM, &gaelco2_state::play2000_map);
-	m_maincpu->set_vblank_int("screen", FUNC(gaelco2_state::irq6_line_hold));
+	m_maincpu->set_addrmap(AS_PROGRAM, &play2000_state::play2000_map);
+	m_maincpu->set_vblank_int("screen", FUNC(play2000_state::irq6_line_hold));
 
-	GAELCO_DS5002FP(config, "gaelco_ds5002fp", XTAL(32'000'000) / 2).set_addrmap(0, &gaelco2_state::mcu_hostmem_map); // 16 MHz
-	config.set_perfect_quantum("gaelco_ds5002fp:mcu");
+	HOPPER(config, m_hopper, attotime::from_msec(100));
+	HOPPER(config, m_ticket, attotime::from_msec(100)); // jungleani stops the motor as soon as the sensor pulse starts
 
 	// video hardware
 	BUFFERED_SPRITERAM16(config, m_spriteram);
@@ -1185,7 +1163,7 @@ void gaelco2_state::play2000(machine_config &config)
 	screen.set_vblank_time(ATTOSECONDS_IN_USEC(2500)); // not accurate
 	screen.set_size(64*16, 32*16);
 	screen.set_visarea(0, 384-1, 16, 256-1);
-	screen.set_screen_update(FUNC(gaelco2_state::screen_update));
+	screen.set_screen_update(FUNC(play2000_state::screen_update));
 	screen.screen_vblank().set("spriteram", FUNC(buffered_spriteram16_device::vblank_copy_rising));
 	screen.set_palette(m_palette);
 
@@ -1202,40 +1180,31 @@ void gaelco2_state::play2000(machine_config &config)
 	gaelco.add_route(1, "speaker", 1.0, 1);
 }
 
-void gaelco2_state::srollnd(machine_config& config)
+void play2000_state::play2000(machine_config &config)
 {
-	// basic machine hardware
-	M68000(config, m_maincpu, XTAL(20'000'000 / 2));
-	m_maincpu->set_addrmap(AS_PROGRAM, &gaelco2_state::srollnd_map);
-	m_maincpu->set_vblank_int("screen", FUNC(gaelco2_state::irq6_line_hold));
+	play2000_base(config);
 
-	// not dumped
-	//GAELCO_DS5002FP(config, "gaelco_ds5002fp", XTAL(32'000'000) / 2).set_addrmap(0, &gaelco2_state::mcu_hostmem_map); // ? MHz
-	//config.set_perfect_quantum("gaelco_ds5002fp:mcu");
+	GAELCO_DS5002FP(config, "gaelco_ds5002fp", XTAL(32'000'000) / 2).set_addrmap(0, &play2000_state::mcu_hostmem_map); // 16 MHz
+	config.set_perfect_quantum("gaelco_ds5002fp:mcu");
+}
 
-	// video hardware
-	BUFFERED_SPRITERAM16(config, m_spriteram);
+void desitec_mcu_sim_state::luckyclrs(machine_config &config)
+{
+	play2000_base(config);
 
-	screen_device &screen(SCREEN(config, "screen"));
-	screen.set_refresh_hz(59.1);
-	screen.set_vblank_time(ATTOSECONDS_IN_USEC(2500)); // not accurate
-	screen.set_size(64*16, 32*16);
-	screen.set_visarea(0, 384-1, 16, 256-1);
-	screen.set_screen_update(FUNC(gaelco2_state::screen_update));
-	screen.screen_vblank().set("spriteram", FUNC(buffered_spriteram16_device::vblank_copy_rising));
-	screen.set_palette(m_palette);
+	NVRAM(config, m_nvram, nvram_device::DEFAULT_ALL_0); // DS5002FP SRAM
 
-	GFXDECODE(config, m_gfxdecode, m_palette, gfx_gaelco2);
-	PALETTE(config, m_palette).set_entries(0x10000);
+	// RS-232 touchscreen on the DS5002FP serial port
+	MICROTOUCH(config, m_touch, 9600).stx().set(FUNC(desitec_mcu_sim_state::rx_w));
+}
 
-	// sound hardware
-	SPEAKER(config, "speaker", 2).front();
+void desitec_mcu_sim_state::srollnd(machine_config &config)
+{
+	play2000_base(config);
 
-	gaelco_gae1_device &gaelco(GAELCO_GAE1(config, "gaelco", XTAL(34'000'000) / 34));
-	gaelco.set_device_rom_tag("gfx");
-	gaelco.set_bank_offsets(0 * 0x080000, 0 * 0x080000, 0 * 0x080000, 0 * 0x080000);
-	gaelco.add_route(0, "speaker", 1.0, 0);
-	gaelco.add_route(1, "speaker", 1.0, 1);
+	m_maincpu->set_clock(XTAL(20'000'000) / 2);
+
+	NVRAM(config, m_nvram, nvram_device::DEFAULT_ALL_0); // DS5002FP SRAM
 }
 
 
@@ -3366,17 +3335,17 @@ GAME( 1999, bangjb,      bang,      bang,             bang,     bang_state,     
 // Hardware manufactured by Gaelco for Nova Desitec but without any Gaelco branding.
 
 // 2-in-1 gambling game, these are Italian versions, English versions also exist
-GAME( 1999, play2000,    0,         play2000,         play2000, gaelco2_state,      init_play2000,  ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v7.0i) (Italy)", 0 )
-GAME( 1999, play2000_50i,play2000,  play2000,         play2000, gaelco2_state,      empty_init,     ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v5.0i) (Italy)", MACHINE_NOT_WORKING ) // bad dump
-GAME( 1999, play2000_40i,play2000,  play2000,         play2000, gaelco2_state,      init_play2000,  ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v4.0i) (Italy)", 0 )
+GAME( 1999, play2000,    0,         play2000,         play2000, play2000_state,     init_play2000,  ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v7.0i) (Italy)", 0 )
+GAME( 1999, play2000_50i,play2000,  play2000,         play2000, play2000_state,     empty_init,     ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v5.0i) (Italy)", MACHINE_NOT_WORKING ) // bad dump
+GAME( 1999, play2000_40i,play2000,  play2000,         play2000, play2000_state,     init_play2000,  ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v4.0i) (Italy)", 0 )
 
-GAME( 1999, luckyclrs,   0,         play2000,         play2000, gaelco2_state,      init_luckyclrs, ROT0, "Nova Desitec", "Lucky Colors (v1.1i) (Italy)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
+GAME( 1999, luckyclrs,   0,         luckyclrs,        play2000, desitec_mcu_sim_state, init_luckyclrs, ROT0, "Nova Desitec", "Lucky Colors (v1.1i) (Italy)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
 
-GAME( 1998, srollnd,     0,         srollnd,          play2000, gaelco2_state,      init_play2000,  ROT0, "Nova Desitec", "Super Roller (v7.0)",  MACHINE_NOT_WORKING ) // missing ds5002fp dump
+GAME( 1998, srollnd,     0,         srollnd,          play2000, desitec_mcu_sim_state, init_srollnd,   ROT0, "Nova Desitec", "Super Roller (v7.0)",  MACHINE_NOT_WORKING ) // missing ds5002fp dump
 
-GAME( 1999, chmppool,    0,         srollnd,          play2000, gaelco2_state,      init_play2000,  ROT0, "Nova Desitec", "Champion Pool (v1.0)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
+GAME( 1999, chmppool,    0,         srollnd,          chmppool, desitec_mcu_sim_state, init_chmppool,  ROT0, "Nova Desitec", "Champion Pool (v1.0)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
 
-GAME( 1999, jungleani,   0,         srollnd,          play2000, gaelco2_state,      init_play2000,  ROT0, "New Impeuropex Corp. / New Chitarrina", "Jungle's Animals (v3.0)", MACHINE_NOT_WORKING ) // Developed by Nova Desitec, missing ds5002fp dump
+GAME( 1999, jungleani,   0,         srollnd,          jungleani, desitec_mcu_sim_state, init_jungleani, ROT0, "New Impeuropex Corp. / New Chitarrina", "Jungle's Animals (v3.0)", MACHINE_NOT_WORKING ) // Developed by Nova Desitec, missing ds5002fp dump
 
 
 /* Gym equipment.
