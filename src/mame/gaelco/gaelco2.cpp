@@ -514,6 +514,7 @@ void gaelco2_state::saltcrdi(machine_config &config)
 
 	// video hardware
 	BUFFERED_SPRITERAM16(config, m_spriteram);
+	m_global_spritexoff = 1; // aligns flashing sprites with backgrounds
 
 	screen_device &screen(SCREEN(config, "screen"));
 	screen.set_refresh_hz(59.1);
@@ -859,11 +860,11 @@ static INPUT_PORTS_START( play2000 )
 	PORT_BIT( 0x0001, IP_ACTIVE_LOW, IPT_COIN3 ) // NoteB
 	PORT_BIT( 0x0002, IP_ACTIVE_LOW, IPT_COIN4 ) // NoteC
 	PORT_BIT( 0x0004, IP_ACTIVE_LOW, IPT_COIN5 ) // NoteD
-	PORT_BIT( 0x0008, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("Incassa") PORT_CODE(KEYCODE_H) // what standard button would this be?
+	PORT_BIT( 0x0008, IP_ACTIVE_LOW, IPT_GAMBLE_PAYOUT ) // "Incassa"
 	PORT_BIT( 0x0010, IP_ACTIVE_LOW, IPT_GAMBLE_D_UP ) // "Play"
 	PORT_BIT( 0x0020, IP_ACTIVE_LOW, IPT_START1 )
 	PORT_SERVICE_NO_TOGGLE( 0x0040, IP_ACTIVE_LOW )
-	PORT_BIT( 0x0080, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("Collect") PORT_CODE(KEYCODE_G) // what standard button would this be?
+	PORT_BIT( 0x0080, IP_ACTIVE_LOW, IPT_GAMBLE_KEYOUT ) // "Collect"
 	PORT_BIT( 0xff00, IP_ACTIVE_LOW, IPT_UNKNOWN )
 
 	PORT_START("IN2")
@@ -888,18 +889,12 @@ static INPUT_PORTS_START( jungleani )
 	PORT_INCLUDE( play2000 )
 
 	PORT_MODIFY("IN1")
-	PORT_BIT( 0x0008, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("Collect") PORT_CODE(KEYCODE_G)
 	PORT_BIT( 0x0080, IP_ACTIVE_LOW, IPT_SERVICE1 )
 
 	PORT_MODIFY("IN2")
 	PORT_BIT( 0x1000, IP_ACTIVE_LOW, IPT_GAMBLE_KEYOUT ) // pays out the points in tens on the coin out counter, only with ticket and hopper payout disabled
 INPUT_PORTS_END
 
-
-void gaelco2_state::init_play2000()
-{
-	m_global_spritexoff = 1; // aligns flashing sprites with backgrounds
-}
 
 ROM_START( play2000 )
 	ROM_REGION( 0x100000, "maincpu", 0 )    // 68000 code
@@ -1157,6 +1152,7 @@ void play2000_state::play2000_base(machine_config &config)
 
 	// video hardware
 	BUFFERED_SPRITERAM16(config, m_spriteram);
+	m_global_spritexoff = 1; // aligns flashing sprites with backgrounds
 
 	screen_device &screen(SCREEN(config, "screen"));
 	screen.set_refresh_hz(59.1);
@@ -1188,23 +1184,49 @@ void play2000_state::play2000(machine_config &config)
 	config.set_perfect_quantum("gaelco_ds5002fp:mcu");
 }
 
-void desitec_mcu_sim_state::luckyclrs(machine_config &config)
+void desitec_mcu_sim_state::desitec_mcu_sim(machine_config &config)
 {
 	play2000_base(config);
 
 	NVRAM(config, m_nvram, nvram_device::DEFAULT_ALL_0); // DS5002FP SRAM
+}
+
+void luckyclrs_state::luckyclrs(machine_config &config)
+{
+	desitec_mcu_sim(config);
+
+	m_protocol = protocol::PLAY2000;
+	m_save_flag = 0x400e;
+	m_load_flag = 0x400f;
 
 	// RS-232 touchscreen on the DS5002FP serial port
-	MICROTOUCH(config, m_touch, 9600).stx().set(FUNC(desitec_mcu_sim_state::rx_w));
+	MICROTOUCH(config, m_touch, 9600).stx().set(FUNC(luckyclrs_state::rx_w));
 }
 
 void desitec_mcu_sim_state::srollnd(machine_config &config)
 {
-	play2000_base(config);
+	desitec_mcu_sim(config);
 
 	m_maincpu->set_clock(XTAL(20'000'000) / 2);
 
-	NVRAM(config, m_nvram, nvram_device::DEFAULT_ALL_0); // DS5002FP SRAM
+	m_protocol = protocol::SROLLND;
+}
+
+void desitec_mcu_sim_state::chmppool(machine_config &config)
+{
+	srollnd(config);
+
+	m_protocol = protocol::PLAY2000;
+	m_save_flag = 0x400c;
+	m_load_flag = 0x400b;
+	m_ticket_motor_bit = 7;
+}
+
+void desitec_mcu_sim_state::jungleani(machine_config &config)
+{
+	srollnd(config);
+
+	m_protocol = protocol::JUNGLEANI;
 }
 
 
@@ -3335,27 +3357,27 @@ GAME( 1999, bangjb,      bang,      bang,             bang,     bang_state,     
 // Hardware manufactured by Gaelco for Nova Desitec but without any Gaelco branding.
 
 // 2-in-1 gambling game, these are Italian versions, English versions also exist
-GAME( 1999, play2000,    0,         play2000,         play2000, play2000_state,     init_play2000,  ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v7.0i) (Italy)", 0 )
+GAME( 1999, play2000,    0,         play2000,         play2000, play2000_state,     empty_init,     ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v7.0i) (Italy)", 0 )
 GAME( 1999, play2000_50i,play2000,  play2000,         play2000, play2000_state,     empty_init,     ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v5.0i) (Italy)", MACHINE_NOT_WORKING ) // bad dump
-GAME( 1999, play2000_40i,play2000,  play2000,         play2000, play2000_state,     init_play2000,  ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v4.0i) (Italy)", 0 )
+GAME( 1999, play2000_40i,play2000,  play2000,         play2000, play2000_state,     empty_init,     ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v4.0i) (Italy)", 0 )
 
-GAME( 1999, luckyclrs,   0,         luckyclrs,        play2000, desitec_mcu_sim_state, init_luckyclrs, ROT0, "Nova Desitec", "Lucky Colors (v1.1i) (Italy)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
+GAME( 1999, luckyclrs,   0,         luckyclrs,        play2000, luckyclrs_state,       empty_init,     ROT0, "Nova Desitec", "Lucky Colors (v1.1i) (Italy)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
 
-GAME( 1998, srollnd,     0,         srollnd,          play2000, desitec_mcu_sim_state, init_srollnd,   ROT0, "Nova Desitec", "Super Roller (v7.0)",  MACHINE_NOT_WORKING ) // missing ds5002fp dump
+GAME( 1998, srollnd,     0,         srollnd,          play2000, desitec_mcu_sim_state, empty_init,     ROT0, "Nova Desitec", "Super Roller (v7.0)",  MACHINE_NOT_WORKING ) // missing ds5002fp dump
 
-GAME( 1999, chmppool,    0,         srollnd,          chmppool, desitec_mcu_sim_state, init_chmppool,  ROT0, "Nova Desitec", "Champion Pool (v1.0)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
+GAME( 1999, chmppool,    0,         chmppool,         chmppool, desitec_mcu_sim_state, empty_init,     ROT0, "Nova Desitec", "Champion Pool (v1.0)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
 
-GAME( 1999, jungleani,   0,         srollnd,          jungleani, desitec_mcu_sim_state, init_jungleani, ROT0, "New Impeuropex Corp. / New Chitarrina", "Jungle's Animals (v3.0)", MACHINE_NOT_WORKING ) // Developed by Nova Desitec, missing ds5002fp dump
+GAME( 1999, jungleani,   0,         jungleani,        jungleani, desitec_mcu_sim_state, empty_init,     ROT0, "New Impeuropex Corp. / New Chitarrina", "Jungle's Animals (v3.0)", MACHINE_NOT_WORKING ) // Developed by Nova Desitec, missing ds5002fp dump
 
 
 /* Gym equipment.
    Pro Reclimber Tele Cardioline has the same PCB and ROMs as Pro Cycle Tele Cardioline.
    There are other devices in Cardioline series but they don't use displays and aren't on Gaelco hardware. */
 
-GAME( 2000, sltpcycl,   0,          saltcrdi,         saltcrdi, gaelco2_state,      init_play2000,  ROT0, "Salter Fitness / Gaelco", "Pro Cycle Tele Cardioline (Salter fitness bike, V.1.0, checksum 02AB)",      0 ) // 18/Jan/2000
-GAME( 1999, sltpcycla,  sltpcycl,   saltcrdi,         saltcrdi, gaelco2_state,      init_play2000,  ROT0, "Salter Fitness / Gaelco", "Pro Cycle Tele Cardioline (Salter fitness bike, V.1.0, checksum DECA)",      0 ) // 20/Nov/1999
-GAME( 1997, sltpcyclb,  sltpcycl,   saltcrdi,         saltcrdi, gaelco2_state,      init_play2000,  ROT0, "Salter Fitness / Gaelco", "Pro Cycle Tele Cardioline (Salter fitness bike, V.1.0, checksum 3523)",      0 ) // 07/Apr/1997
-GAME( 199?, sltpcyclc,  sltpcycl,   saltcrdi,         saltcrdi, gaelco2_state,      init_play2000,  ROT0, "Salter Fitness / Gaelco", "Pro Cycle Tele Cardioline (Salter fitness bike, unknown version)",           MACHINE_NOT_WORKING ) // missing GFX ROMs
+GAME( 2000, sltpcycl,   0,          saltcrdi,         saltcrdi, gaelco2_state,      empty_init,     ROT0, "Salter Fitness / Gaelco", "Pro Cycle Tele Cardioline (Salter fitness bike, V.1.0, checksum 02AB)",      0 ) // 18/Jan/2000
+GAME( 1999, sltpcycla,  sltpcycl,   saltcrdi,         saltcrdi, gaelco2_state,      empty_init,     ROT0, "Salter Fitness / Gaelco", "Pro Cycle Tele Cardioline (Salter fitness bike, V.1.0, checksum DECA)",      0 ) // 20/Nov/1999
+GAME( 1997, sltpcyclb,  sltpcycl,   saltcrdi,         saltcrdi, gaelco2_state,      empty_init,     ROT0, "Salter Fitness / Gaelco", "Pro Cycle Tele Cardioline (Salter fitness bike, V.1.0, checksum 3523)",      0 ) // 07/Apr/1997
+GAME( 199?, sltpcyclc,  sltpcycl,   saltcrdi,         saltcrdi, gaelco2_state,      empty_init,     ROT0, "Salter Fitness / Gaelco", "Pro Cycle Tele Cardioline (Salter fitness bike, unknown version)",           MACHINE_NOT_WORKING ) // missing GFX ROMs
 
-GAME( 1998, sltpstep,   0,          saltcrdi,         saltcrdi, gaelco2_state,      init_play2000,  ROT0, "Salter Fitness / Gaelco", "Pro Stepper Tele Cardioline (Salter fitness stepper, V.1.0, checksum 2B83)", 0 ) // 23/Jan/1998
-GAME( 1997, sltpstepa,  sltpstep,   saltcrdi,         saltcrdi, gaelco2_state,      init_play2000,  ROT0, "Salter Fitness / Gaelco", "Pro Stepper Tele Cardioline (Salter fitness stepper, V.1.0, checksum F208)", 0 ) // 07/Apr/1997
+GAME( 1998, sltpstep,   0,          saltcrdi,         saltcrdi, gaelco2_state,      empty_init,     ROT0, "Salter Fitness / Gaelco", "Pro Stepper Tele Cardioline (Salter fitness stepper, V.1.0, checksum 2B83)", 0 ) // 23/Jan/1998
+GAME( 1997, sltpstepa,  sltpstep,   saltcrdi,         saltcrdi, gaelco2_state,      empty_init,     ROT0, "Salter Fitness / Gaelco", "Pro Stepper Tele Cardioline (Salter fitness stepper, V.1.0, checksum F208)", 0 ) // 07/Apr/1997

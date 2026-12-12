@@ -79,36 +79,6 @@ void gaelco2_state::init_alighunt()
 }
 
 
-void desitec_mcu_sim_state::init_chmppool()
-{
-	init_play2000();
-	m_ticket_motor_bit = 7;
-	m_protocol = protocol::PLAY2000;
-	m_save_flag = 0x400c;
-	m_load_flag = 0x400b;
-}
-
-void desitec_mcu_sim_state::init_jungleani()
-{
-	init_play2000();
-	m_protocol = protocol::JUNGLEANI;
-}
-
-void desitec_mcu_sim_state::init_luckyclrs()
-{
-	init_play2000();
-	m_protocol = protocol::PLAY2000;
-	m_save_flag = 0x400e;
-	m_load_flag = 0x400f;
-}
-
-void desitec_mcu_sim_state::init_srollnd()
-{
-	init_play2000();
-	m_protocol = protocol::SROLLND;
-}
-
-
 void gaelco2_dual_state::init_touchgo()
 {
 	/*
@@ -220,9 +190,11 @@ void play2000_state::outputs_w(u16 data)
 	machine().bookkeeping().coin_counter_w(2, BIT(data, 10));
 	machine().bookkeeping().coin_counter_w(3, BIT(data, 11));
 
-	for (unsigned i = 0; i < 8; i++)
+	for (u32 i = 0; i < 8; i++)
+	{
 		if ((i + 2) != m_ticket_motor_bit)
 			m_lamps[i] = BIT(data, i + 2);
+	}
 
 	m_ticket->motor_w(BIT(data, m_ticket_motor_bit));
 	m_hopper->motor_w(BIT(data, 14));
@@ -277,15 +249,12 @@ void desitec_mcu_sim_state::machine_start()
 {
 	play2000_state::machine_start();
 
-	m_nvram_data = std::make_unique<u8[]>(NVRAM_SIZE);
-	m_nvram->set_base(m_nvram_data.get(), NVRAM_SIZE);
+	m_nvram->set_base(m_nvram_data, NVRAM_SIZE);
 
 	m_mcu_timer = timer_alloc(FUNC(desitec_mcu_sim_state::mcu_poll), this);
 	m_rx_timer = timer_alloc(FUNC(desitec_mcu_sim_state::rx_timeout), this);
 
-	rx_w(1);
-
-	save_pointer(NAME(m_nvram_data), NVRAM_SIZE);
+	save_item(NAME(m_nvram_data));
 	save_item(NAME(m_mcu_state));
 	save_item(NAME(m_th1));
 	save_item(NAME(m_serial_mode));
@@ -299,6 +268,8 @@ void desitec_mcu_sim_state::machine_start()
 
 void desitec_mcu_sim_state::machine_reset()
 {
+	play2000_state::machine_reset();
+
 	m_mcu_state = MCU_RESET;
 	m_th1 = 0xf4;
 	m_serial_mode = 0;
@@ -310,7 +281,7 @@ void desitec_mcu_sim_state::machine_reset()
 	serial_setup();
 
 	m_rx_timer->adjust(attotime::never);
-	m_mcu_timer->adjust(attotime::from_msec(500)); // the bitstream takes several seconds on the Play 2000 board
+	m_mcu_timer->adjust(attotime::from_msec(500)); // shorter than the real bitstream, but after the 68000 has cleared the shared RAM
 }
 
 TIMER_CALLBACK_MEMBER(desitec_mcu_sim_state::mcu_poll)
@@ -402,9 +373,9 @@ void desitec_mcu_sim_state::play2000_poll()
 		break;
 
 	case 2:
-		// RI is polled 128 * 255 times
+		// RI is polled 255 times per loop (5 machine cycles each, 4 more per loop), 128 loops
 		m_rx_wait = true;
-		m_rx_timer->adjust(attotime::from_ticks(128 * 1279 * 12, XTAL(11'059'200)));
+		m_rx_timer->adjust(attotime::from_ticks(128 * (255 * 5 + 4) * 12, MCU_CLOCK));
 		break;
 
 	case 5:
@@ -516,13 +487,7 @@ void desitec_mcu_sim_state::serial_frame()
 void desitec_mcu_sim_state::serial_setup()
 {
 	serial_frame();
-	set_rate(XTAL(11'059'200).value(), 384 * (256 - m_th1)); // timer 1 in mode 2, SMOD = 0
-}
-
-void desitec_mcu_sim_state::tra_callback()
-{
-	if (m_touch)
-		m_touch->rx(transmit_register_get_data_bit());
+	set_rate(MCU_CLOCK.value(), 384 * (256 - m_th1)); // timer 1 in mode 2, SMOD = 0
 }
 
 void desitec_mcu_sim_state::tra_complete()
@@ -541,6 +506,11 @@ void desitec_mcu_sim_state::rcv_complete()
 		m_rx_byte = get_received_char();
 		m_rx_full = true;
 	}
+}
+
+void luckyclrs_state::tra_callback()
+{
+	m_touch->rx(transmit_register_get_data_bit());
 }
 
 

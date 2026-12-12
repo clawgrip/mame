@@ -43,7 +43,6 @@ public:
 	void saltcrdi(machine_config &config) ATTR_COLD;
 
 	void init_alighunt() ATTR_COLD;
-	void init_play2000() ATTR_COLD;
 
 protected:
 	virtual void video_start() override ATTR_COLD;
@@ -125,44 +124,47 @@ public:
 	desitec_mcu_sim_state(const machine_config &mconfig, device_type type, const char *tag) :
 		play2000_state(mconfig, type, tag),
 		device_serial_interface(mconfig, *this),
-		m_nvram(*this, "nvram"),
-		m_touch(*this, "touch")
-	{ }
+		m_nvram(*this, "nvram")
+	{
+		rx_w(1);
+	}
 
-	void luckyclrs(machine_config &config) ATTR_COLD;
+	void chmppool(machine_config &config) ATTR_COLD;
+	void jungleani(machine_config &config) ATTR_COLD;
 	void srollnd(machine_config &config) ATTR_COLD;
 
-	void init_chmppool() ATTR_COLD;
-	void init_jungleani() ATTR_COLD;
-	void init_luckyclrs() ATTR_COLD;
-	void init_srollnd() ATTR_COLD;
-
 protected:
-	virtual void machine_start() override ATTR_COLD;
-	virtual void machine_reset() override ATTR_COLD;
-
-	// device_serial_interface implementation
-	virtual void tra_callback() override;
-	virtual void tra_complete() override;
-	virtual void rcv_complete() override;
-
-private:
 	enum class protocol : u8
 	{
-		PLAY2000,   // the protocol of the dumped Play 2000 program
+		PLAY2000, // the protocol of the dumped Play 2000 program
 		SROLLND,
 		JUNGLEANI
 	};
 
+	virtual void machine_start() override ATTR_COLD;
+	virtual void machine_reset() override ATTR_COLD;
+
+	void desitec_mcu_sim(machine_config &config) ATTR_COLD;
+
+	// device_serial_interface implementation
+	virtual void tra_complete() override;
+	virtual void rcv_complete() override;
+
+	protocol m_protocol = protocol::PLAY2000;
+	offs_t m_save_flag = 0;
+	offs_t m_load_flag = 0;
+
+private:
 	enum : u8
 	{
 		MCU_RESET,
-		MCU_READY,  // waiting for the 68000 to clear the ready flag
+		MCU_READY, // waiting for the 68000 to clear the ready flag
 		MCU_RUN,
-		MCU_BUSY    // jungleani: waiting for the 68000 to clear the command
+		MCU_BUSY // jungleani: waiting for the 68000 to clear the command
 	};
 
 	static constexpr u32 NVRAM_SIZE = 0x1000;
+	static constexpr XTAL MCU_CLOCK = XTAL(11'059'200); // assumed, gives the MicroTouch's 9600 baud with TH1 = 0xfd
 
 	TIMER_CALLBACK_MEMBER(mcu_poll);
 	TIMER_CALLBACK_MEMBER(rx_timeout);
@@ -177,26 +179,41 @@ private:
 	void serial_setup();
 
 	required_device<nvram_device> m_nvram;
-	optional_device<microtouch_device> m_touch;
 
 	emu_timer *m_mcu_timer = nullptr;
 	emu_timer *m_rx_timer = nullptr;
-	std::unique_ptr<u8[]> m_nvram_data;
+	u8 m_nvram_data[NVRAM_SIZE];
 
-	protocol m_protocol = protocol::PLAY2000;
-	offs_t m_save_flag = 0;
-	offs_t m_load_flag = 0;
 	u8 m_mcu_state = MCU_RESET;
 
 	// serial port of the Play 2000 protocol
-	u8 m_th1 = 0;               // timer 1 reload value, sets the baud rate
-	u8 m_serial_mode = 0;       // bit 0: 9-bit frames, bit 2: data bit 7 goes to the ninth bit
+	u8 m_th1 = 0; // timer 1 reload value, sets the baud rate
+	u8 m_serial_mode = 0; // bit 0: 9-bit frames, bit 2: data bit 7 goes to the ninth bit
 	bool m_tb8 = false;
 	bool m_tx_busy = false;
-	bool m_rx_wait = false;     // command 2 is waiting for a byte
-	bool m_rx_full = false;     // RI
-	u8 m_rx_byte = 0;           // SBUF
-	u8 m_line_ptr = 0;          // offset of the next received byte of a line
+	bool m_rx_wait = false; // command 2 is waiting for a byte
+	bool m_rx_full = false; // RI
+	u8 m_rx_byte = 0; // SBUF
+	u8 m_line_ptr = 0; // offset of the next received byte of a line
+};
+
+// with a MicroTouch touchscreen on the DS5002FP serial port
+class luckyclrs_state : public desitec_mcu_sim_state
+{
+public:
+	luckyclrs_state(const machine_config &mconfig, device_type type, const char *tag) :
+		desitec_mcu_sim_state(mconfig, type, tag),
+		m_touch(*this, "touch")
+	{ }
+
+	void luckyclrs(machine_config &config) ATTR_COLD;
+
+protected:
+	// device_serial_interface implementation
+	virtual void tra_callback() override;
+
+private:
+	required_device<microtouch_device> m_touch;
 };
 
 // with dual monitor
