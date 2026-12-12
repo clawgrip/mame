@@ -39,9 +39,11 @@
 #include "gaelco2.h"
 
 #include "gaelco_ds5002fp.h"
+#include "novadesitec_ds5002fp_hle.h"
 
 #include "cpu/mcs51/ds5002fp.h"
 #include "machine/eepromser.h"
+#include "machine/microtch.h"
 #include "sound/gaelco.h"
 
 #include "layout/generic.h"
@@ -1184,49 +1186,49 @@ void play2000_state::play2000(machine_config &config)
 	config.set_perfect_quantum("gaelco_ds5002fp:mcu");
 }
 
-void desitec_mcu_sim_state::desitec_mcu_sim(machine_config &config)
+void play2000_state::luckyclrs(machine_config &config)
 {
 	play2000_base(config);
 
-	NVRAM(config, m_nvram, nvram_device::DEFAULT_ALL_0); // DS5002FP SRAM
-}
-
-void luckyclrs_state::luckyclrs(machine_config &config)
-{
-	desitec_mcu_sim(config);
-
-	m_protocol = protocol::PLAY2000;
-	m_save_flag = 0x400e;
-	m_load_flag = 0x400f;
+	novadesitec_play2000_hle_device &mcu(NOVADESITEC_PLAY2000_HLE(config, "mcu", XTAL(11'059'200))); // assumed, gives the MicroTouch's 9600 baud with TH1 = 0xfd
+	mcu.set_addrmap(0, &play2000_state::mcu_hostmem_map);
+	mcu.set_request_offsets(0x400e, 0x400f);
 
 	// RS-232 touchscreen on the DS5002FP serial port
-	MICROTOUCH(config, m_touch, 9600).stx().set(FUNC(luckyclrs_state::rx_w));
+	microtouch_device &touch(MICROTOUCH(config, "touch", 9600));
+	touch.stx().set(mcu, FUNC(novadesitec_play2000_hle_device::rx_w));
+	mcu.txd_handler().set(touch, FUNC(microtouch_device::rx));
 }
 
-void desitec_mcu_sim_state::srollnd(machine_config &config)
+void play2000_state::srollnd(machine_config &config)
 {
-	desitec_mcu_sim(config);
+	play2000_base(config);
 
 	m_maincpu->set_clock(XTAL(20'000'000) / 2);
 
-	m_protocol = protocol::SROLLND;
+	NOVADESITEC_SROLLND_HLE(config, "mcu").set_addrmap(0, &play2000_state::mcu_hostmem_map);
 }
 
-void desitec_mcu_sim_state::chmppool(machine_config &config)
+void play2000_state::chmppool(machine_config &config)
 {
-	srollnd(config);
+	play2000_base(config);
 
-	m_protocol = protocol::PLAY2000;
-	m_save_flag = 0x400c;
-	m_load_flag = 0x400b;
+	m_maincpu->set_clock(XTAL(20'000'000) / 2);
+
+	novadesitec_play2000_hle_device &mcu(NOVADESITEC_PLAY2000_HLE(config, "mcu", XTAL(11'059'200))); // assumed
+	mcu.set_addrmap(0, &play2000_state::mcu_hostmem_map);
+	mcu.set_request_offsets(0x400c, 0x400b);
+
 	m_ticket_motor_bit = 7;
 }
 
-void desitec_mcu_sim_state::jungleani(machine_config &config)
+void play2000_state::jungleani(machine_config &config)
 {
-	srollnd(config);
+	play2000_base(config);
 
-	m_protocol = protocol::JUNGLEANI;
+	m_maincpu->set_clock(XTAL(20'000'000) / 2);
+
+	NOVADESITEC_JUNGLEANI_HLE(config, "mcu").set_addrmap(0, &play2000_state::mcu_hostmem_map);
 }
 
 
@@ -3361,13 +3363,13 @@ GAME( 1999, play2000,    0,         play2000,         play2000, play2000_state, 
 GAME( 1999, play2000_50i,play2000,  play2000,         play2000, play2000_state,     empty_init,     ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v5.0i) (Italy)", MACHINE_NOT_WORKING ) // bad dump
 GAME( 1999, play2000_40i,play2000,  play2000,         play2000, play2000_state,     empty_init,     ROT0, "Nova Desitec", "Play 2000 (Super Slot & Gran Tesoro) (v4.0i) (Italy)", 0 )
 
-GAME( 1999, luckyclrs,   0,         luckyclrs,        play2000, luckyclrs_state,       empty_init,     ROT0, "Nova Desitec", "Lucky Colors (v1.1i) (Italy)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
+GAME( 1999, luckyclrs,   0,         luckyclrs,        play2000, play2000_state,     empty_init,     ROT0, "Nova Desitec", "Lucky Colors (v1.1i) (Italy)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
 
-GAME( 1998, srollnd,     0,         srollnd,          play2000, desitec_mcu_sim_state, empty_init,     ROT0, "Nova Desitec", "Super Roller (v7.0)",  MACHINE_NOT_WORKING ) // missing ds5002fp dump
+GAME( 1998, srollnd,     0,         srollnd,          play2000, play2000_state,     empty_init,     ROT0, "Nova Desitec", "Super Roller (v7.0)",  MACHINE_NOT_WORKING ) // missing ds5002fp dump
 
-GAME( 1999, chmppool,    0,         chmppool,         chmppool, desitec_mcu_sim_state, empty_init,     ROT0, "Nova Desitec", "Champion Pool (v1.0)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
+GAME( 1999, chmppool,    0,         chmppool,         chmppool, play2000_state,     empty_init,     ROT0, "Nova Desitec", "Champion Pool (v1.0)", MACHINE_NOT_WORKING ) // missing ds5002fp dump
 
-GAME( 1999, jungleani,   0,         jungleani,        jungleani, desitec_mcu_sim_state, empty_init,     ROT0, "New Impeuropex Corp. / New Chitarrina", "Jungle's Animals (v3.0)", MACHINE_NOT_WORKING ) // Developed by Nova Desitec, missing ds5002fp dump
+GAME( 1999, jungleani,   0,         jungleani,        jungleani, play2000_state,    empty_init,     ROT0, "New Impeuropex Corp. / New Chitarrina", "Jungle's Animals (v3.0)", MACHINE_NOT_WORKING ) // Developed by Nova Desitec, missing ds5002fp dump
 
 
 /* Gym equipment.
