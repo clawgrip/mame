@@ -146,8 +146,8 @@ void twincobr_ms_state::install_mod4(address_space_installer &space, offs_t star
 	// 8 KB tile map, the decoder gives the board its A12
 	offs_t const base = BIT(lines, 0) << 11;
 	space.install_readwrite_handler(start, end,
-			read16sm_delegate(*this, [&board, base] (offs_t offset) -> u16 { return board.vram_r(base | offset); }, "vram_r"),
-			write16s_delegate(*this, [&board, base] (offs_t offset, u16 data, u16 mem_mask) { board.vram_w(base | offset, data, mem_mask); }, "vram_w"));
+			read16sm_delegate(*this, [&board, base] (offs_t offset) -> u16 { return board.vram_r(base + offset); }, "vram_r"),
+			write16s_delegate(*this, [&board, base] (offs_t offset, u16 data, u16 mem_mask) { board.vram_w(base + offset, data, mem_mask); }, "vram_w"));
 }
 
 void twincobr_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)

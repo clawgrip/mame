@@ -170,6 +170,11 @@ void gaelco_ms_mod9_device_base::device_reset()
 	m_irq_cb(0);
 }
 
+u32 gaelco_ms_mod9_device_base::palette_entries() const noexcept
+{
+	return 0x800;
+}
+
 
 void gaelco_ms_mod9_device_base::program_map(address_map &map)
 {

@@ -53,7 +53,7 @@ protected:
 	virtual void device_reset() override ATTR_COLD;
 
 	// device_palette_interface implementation
-	virtual u32 palette_entries() const noexcept override { return 0x800; }
+	virtual u32 palette_entries() const noexcept override;
 
 	virtual u8 ym_r(u32 which, offs_t offset) = 0;
 	virtual void ym_w(u32 which, offs_t offset, u8 data) = 0;

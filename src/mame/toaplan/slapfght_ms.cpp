@@ -49,8 +49,7 @@
       MOD 21/1 board as for Last Duel, the other game with vertical PROM 203. The screen test of a real
       board would tell: the top line of its crosshatch is at the edge of the picture with the corrections
       and 2 pixels below it without them;
-    - MOD 1 interrupt source;
-    - derive from slapfght_state (slapfght.cpp) once all the common points and differences are verified.
+    - MOD 1 interrupt source.
 */
 
 
