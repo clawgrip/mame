@@ -65,7 +65,9 @@
 
     TODO:
     - clocks (there's no crystal on the board)
-    - interrupt source without the M5205 sub board
+    - interrupt source without the M5205 sub board, see gaelco_ms_mod21.cpp.
+      Some cages give twice the rate of others: the sound EPROMs of the two
+      Master Boy sets differ only in the interrupts per update, 4 or 2
     - Cabal's board: why its 112 PROM differs from Twin Cobra's, and whether
       jumpers or another board revision give EPROM A15 and the latch
       interrupt acknowledge
@@ -114,6 +116,7 @@ DEFINE_DEVICE_TYPE(GAELCO_MS_MOD1_6809_ADPCM, gaelco_ms_mod1_6809_adpcm_device, 
 gaelco_ms_mod1_device_base::gaelco_ms_mod1_device_base(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock, int int_line, u8 int_ack, u8 nmi_ack) :
 	device_t(mconfig, type, tag, owner, clock),
 	device_mixer_interface(mconfig, *this),
+	device_gaelco_ms_board_interface(mconfig, *this),
 	m_cpu(*this, "cpu"),
 	m_msm(*this, "msm"),
 	m_ym(*this, "ym%u", 1U),
@@ -225,18 +228,11 @@ void gaelco_ms_mod1_device_base::device_start()
 	m_int_timer = timer_alloc(FUNC(gaelco_ms_mod1_device_base::int_tick), this);
 	if (m_int_period != attotime::zero)
 		m_int_timer->adjust(m_int_period, 0, m_int_period);
-
-	save_item(NAME(m_bank));
-}
-
-void gaelco_ms_mod1_device_base::device_post_load()
-{
-	m_view.select(m_bank);
 }
 
 void gaelco_ms_mod1_device_base::device_reset()
 {
-	set_bank(0);
+	m_view.select(0);
 	m_cpu->set_input_line(m_int_line, CLEAR_LINE);
 	m_cpu->set_input_line(INPUT_LINE_NMI, CLEAR_LINE);
 }
@@ -249,6 +245,21 @@ void gaelco_ms_mod1_device_base::program_map(address_map &map)
 	m_view[1];
 }
 
+
+void gaelco_ms_mod1_device_base::board_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
+{
+	// the board takes A0-A3
+	if (space.data_width() == 16)
+	{
+		space.install_readwrite_handler(start, end, 0x0f, 0, 0,
+				read16sm_delegate(*this, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*this, FUNC(gaelco_ms_mod1_device_base::host16_w)));
+	}
+	else
+	{
+		space.install_readwrite_handler(start, end, 0x0f, 0, 0,
+				read8sm_delegate(*this, FUNC(gaelco_ms_mod1_device_base::host_r)), write8sm_delegate(*this, FUNC(gaelco_ms_mod1_device_base::host_w)));
+	}
+}
 
 u8 gaelco_ms_mod1_device_base::host_r(offs_t offset)
 {
@@ -296,14 +307,8 @@ void gaelco_ms_mod1_device_base::latch_w(u8 data)
 	{
 		m_msm->data_w(data & 0x0f);
 		m_msm->reset_w(BIT(data, 4));
-		set_bank(BIT(data, 7));
+		m_view.select(BIT(data, 7));
 	}
-}
-
-void gaelco_ms_mod1_device_base::set_bank(u8 bank)
-{
-	m_bank = bank;
-	m_view.select(bank);
 }
 
 void gaelco_ms_mod1_device_base::int_w(int state)

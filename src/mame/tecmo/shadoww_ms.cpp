@@ -57,10 +57,7 @@ public:
 		m_mod51(*this, "mod51"),
 		m_mod6(*this, "mod6"),
 		m_mod7(*this, "mod7"),
-		m_mod8(*this, "mod8"),
-		m_gfxdecode(*this, "gfxdecode"),
-		m_screen(*this, "screen"),
-		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
+		m_mod8(*this, "mod8")
 	{ }
 
 	void shadowwm(machine_config &config) ATTR_COLD;
@@ -75,17 +72,9 @@ private:
 	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<gaelco_ms_mod8_device> m_mod8;
-	required_device<gfxdecode_device> m_gfxdecode;
-	required_device<screen_device> m_screen;
 
-	memory_share_creator<u16> m_spriteram;
-
-	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	u32 ic9_cage(bool sprite, u8 color, u32 pins);
-	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
-
-	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
 
@@ -103,53 +92,6 @@ u32 shadoww_ms_state::ic9_cage(bool sprite, u8 color, u32 pins)
 	// IC9 shows the sprite pixel with pin 14 low: the cage pulls it low for the sprites with colour bit 3, which go in
 	// front of the foreground, and where the foreground has no pixel (pin 15 high)
 	return (sprite && (BIT(color, 3) || BIT(pins, 15))) ? (1U << 14) : 0;
-}
-
-uint32_t shadoww_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
-{
-	m_mod51->draw(m_mod7->sprite_bitmap(cliprect), cliprect, *m_gfxdecode->gfx(0));
-	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
-
-	return 0;
-}
-
-void shadoww_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
-{
-	switch (select)
-	{
-	case 0x8: // MOD 21/1 palette
-		space.install_readwrite_handler(start, start + 0x3ff,
-				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
-		space.install_readwrite_handler(start + 0x400, start + 0x7ff,
-				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
-		break;
-
-	case 0x9: // MOD 51 sprite list
-		space.install_ram(start, start + 0x7ff, m_spriteram.target());
-		break;
-
-	case 0xa: // MOD 7/3 registers
-		space.install_readwrite_handler(start, start + 0x00f,
-				read16sm_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_r)), write16s_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_w)));
-		break;
-
-	case 0xb: // MOD 7/3 RAM: the text layer, the attributes of the 16x16 layers and their codes; pin 12 is A12
-	case 0xc:
-	case 0xd:
-	{
-		u8 const area = select - 0xb;
-		offs_t const base = BIT(lines, 0) << 11;
-		space.install_readwrite_handler(start, end,
-				read16sm_delegate(*this, [this, area, base] (offs_t offset) -> u16 { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
-				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { m_mod7->write_ram(area, base | offset, data, mem_mask); }, "mod7_ram_w"));
-		break;
-	}
-
-	case 0xf: // MOD 1, A1-A3
-		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
-				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
-		break;
-	}
 }
 
 static INPUT_PORTS_START( shadowwm )
@@ -206,62 +148,44 @@ static INPUT_PORTS_START( shadowwm )
 INPUT_PORTS_END
 
 
-static const gfx_layout sprites_layout =
-{
-	16, 16,
-	RGN_FRAC(1, 1),
-	4,
-	{ STEP4(0, 8) },
-	{ STEP8(0, 1), STEP8(512, 1) },
-	{ STEP16(0,32) },
-	16 * 16 * 4
-};
-
-
-static GFXDECODE_START( gfx_shadowmm )
-	GFXDECODE_ENTRY( "sprites", 0, sprites_layout, 0x100, 16 )
-GFXDECODE_END
-
-
 void shadoww_ms_state::shadowwm(machine_config &config)
 {
 	// basic machine hardware
 	M68000(config, m_maincpu, 20_MHz_XTAL / 2); // divisor unknown
-	m_maincpu->set_vblank_int("screen", FUNC(shadoww_ms_state::irq5_line_assert));
 
 	GAELCO_MS_MOD61_DECODER(config, m_mod6);
 	m_mod6->set_space(m_maincpu, AS_PROGRAM);
 	m_mod6->set_rom("maincpu");
 	m_mod6->set_eproms(5, 0x00000, 0x20000);
 	m_mod6->set_eproms(6, 0x20000, 0x20000);
-	m_mod6->set_install_callback(FUNC(shadoww_ms_state::mod6_install));
+	m_mod6->set_palette_board(m_mod21);
+	m_mod6->set_sprite_board(m_mod51);
+	m_mod6->set_tile_board(m_mod7);
+	m_mod6->set_sound_board(m_mod1);
 	m_mod6->irq_ack().set_inputline(m_maincpu, 5, CLEAR_LINE);
 
 	// video hardware
-	SCREEN(config, m_screen);
-	m_screen->set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 16, 240); // MOD 21/1 PROMs 201 and 202
-	m_screen->set_screen_update(FUNC(shadoww_ms_state::screen_update));
-	m_screen->set_palette(m_mod21);
-
-	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_shadowmm);
+	screen_device &screen(SCREEN(config, "screen"));
+	screen.set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 16, 240); // MOD 21/1 PROMs 201 and 202
+	screen.set_screen_update(m_mod7, FUNC(gaelco_ms_mod7_device::screen_update));
+	screen.screen_vblank().set_inputline(m_maincpu, 5, ASSERT_LINE);
+	screen.set_palette(m_mod21);
 
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
-	m_mod21->set_screen(m_screen);
+	m_mod21->set_screen(screen);
 
 	// the program writes registers 6 and 7 with no scroll
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
-	m_mod7->set_timing(m_mod21);
+	m_mod7->set_mod51(m_mod51);
+	m_mod7->set_video_board(m_mod21);
 	m_mod7->set_ram_line(0);
-	m_mod7->set_layer_color_base(LAYER_FG, 0x200);
-	m_mod7->set_layer_color_base(LAYER_BG, 0x300);
 	m_mod7->set_ic9_cage(FUNC(shadoww_ms_state::ic9_cage));
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod21);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
+	m_mod51->set_video_board(m_mod21);
 	m_mod51->set_sprite_callback(FUNC(shadoww_ms_state::sprite_cb));
 
 	// sound hardware
@@ -292,19 +216,7 @@ ROM_START( shadowwm )
 	ROM_LOAD( "mod_1-3_3sw_415.ic12", 0x00000, 0x10000, CRC(4dba665b) SHA1(8d068cd588f31cbe944a2f07dbbb81a74d80bcac) )
 
 	ROM_REGION( 0x20, "mod1:prom", 0 )
-	ROM_LOAD( "82s123.ic20", 0x00, 0x20, NO_DUMP )
-	// not dumped, hand-made with the 105 contents, which fit the sound program
-	ROM_FILL( 0x00, 0x08, 0xfc )
-	ROM_FILL( 0x08, 0x08, 0xfd )
-	ROM_FILL( 0x10, 0x02, 0xdc )
-	ROM_FILL( 0x12, 0x02, 0xdd )
-	ROM_FILL( 0x14, 0x02, 0xfc )
-	ROM_FILL( 0x16, 0x02, 0xfd )
-	ROM_FILL( 0x18, 0x01, 0xef )
-	ROM_FILL( 0x19, 0x01, 0xf7 )
-	ROM_FILL( 0x1a, 0x01, 0xbf )
-	ROM_FILL( 0x1b, 0x01, 0xff )
-	ROM_FILL( 0x1c, 0x04, 0xfb )
+	ROM_LOAD( "82s123.ic20", 0x00, 0x20, BAD_DUMP CRC(14d72781) SHA1(372dc021d8aaf4aa6fd46e69a3d8f1c68113426f) ) // not dumped, assumed to be the same as Legend of Hero Tonma's
 
 	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on MOD 7/3 board
 	ROM_LOAD( "mod_7-3_7134_gal20v8.ic7",  0x000, 0x157, CRC(2f44a624) SHA1(c1c2a5f4a8e5bf230acd4f5550712e34e843d5ef) )
@@ -340,7 +252,7 @@ ROM_START( shadowwm )
 	ROM_LOAD32_BYTE( "mod_8_822_3sw.ic17", 0x140002, 0x10000, CRC(55affaf8) SHA1(c121a904ba44dc53c8a10b8d56c4c25ab879d8be) )
 	ROM_LOAD32_BYTE( "mod_8_821_3sw.ic10", 0x140003, 0x10000, CRC(72e5c1c2) SHA1(0e744407c52a61ed657557978cdfe455fe5e931e) )
 
-	ROM_REGION( 0x100000, "sprites", ROMREGION_INVERT ) // MODULAR SYSTEM 2 MOD 5/1
+	ROM_REGION( 0x100000, "mod51", ROMREGION_INVERT ) // MODULAR SYSTEM 2 MOD 5/1
 	ROM_LOAD32_BYTE( "mod_5-1_3sw_5d01.ic24", 0x00000, 0x10000, CRC(3c117e62) SHA1(dee45d6bbe053996e0b3faaba0293a273faf1ffa) )
 	ROM_LOAD32_BYTE( "mod_5-1_3sw_5c01.ic18", 0x00001, 0x10000, CRC(940f3dbb) SHA1(4e2f224ed2ec1b8da992bd375d3ab1cf6fbfdd1f) )
 	ROM_LOAD32_BYTE( "mod_5-1_3sw_5b1.ic12",  0x00002, 0x10000, CRC(012da98d) SHA1(413e1f02e2e3267fb4b893b14f627105789aa1c9) )
@@ -363,10 +275,9 @@ ROM_START( shadowwm )
 	ROM_LOAD( "mod_21-1_p0202_82s129.ic12", 0x100, 0x100, CRC(e434128a) SHA1(ef0f6d8daef8b25211095577a182cdf120a272c1) )
 
 	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
-	ROM_LOAD( "mod_6-1_604_gal16v8.ic13",  0x000, 0x117, NO_DUMP )
+	ROM_LOAD( "mod_6-1_604_gal16v8.ic13",  0x000, 0x117, BAD_DUMP CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) ) // not dumped, assumed to be the same as Twin Cobra's
 	ROM_LOAD( "mod_5-1_5134_gal16v8.ic9",  0x000, 0x117, CRC(e0f3022f) SHA1(6fa3b16768c73c5eabed845791ca951bde6b8947) )
 	ROM_LOAD( "mod_5-1_5234_gal16v8.ic8",  0x000, 0x117, CRC(9d29fe2e) SHA1(5bab55cd6ac1f2e01fbdfb69bcdf0e018e679493) )
-	ROM_LOAD( "mod_51-3_503_gal16v8.ic46", 0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
 ROM_END
 
 } // anonymous namespace

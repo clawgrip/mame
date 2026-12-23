@@ -2,13 +2,28 @@
 // copyright-holders:Tomás García-Merás Capote
 /***************************************************************************
 
-    Gaelco Modular System video timing
+    Gaelco Modular System video timing and palette banks
 
-    The MOD 21/1 board generates the video timing in the earlier cages, from
-    two PROMs, and a GAL20V8 sync generator in the later ones: IC18 on the
-    MOD 9/2 ("SYSTEM 2") board, labelled 92 and the game code, and IC8 on
-    Gals Panic's COMP MOD-A board, labelled a-247. The tile and sprite
-    boards position their pictures from its sync and blanking signals.
+    One board of each cage generates the video timing and has the palette:
+    the MOD 21/1 in the earlier cages, the MOD 9/2 ("SYSTEM 2") in the later
+    ones and the COMP MOD-A in Gals Panic's. The tile and sprite boards
+    position their pictures from its sync and blanking signals.
+
+    Three lines of the cage choose the palette bank, entry bits 8 and up.
+    Each tile and sprite board pulls one of them low for its pixels, or none,
+    and the MOD 7 does it with pins 13, 14 and 15 of its IC9. On the MOD 21/1
+    board a 74LS148 priority encoder (IC23) turns the first line that is low
+    into bank 0, 1 or 2, or gives bank 3. On the others it is a GAL16V8, IC42
+    on the MOD 9/2, labelled 91 and the game code, and IC47 on the COMP
+    MOD-A, labelled a-147. Deduced from their equations and from the colours
+    the programs write for each board: pins 5, 18 and 17 take the lines, pin
+    3 the fifth colour line of the pixel (only used by Big Karnak's) and pins
+    13, 14 and 15 give entry bits 8, 9 and 10; pin 14 of the COMP MOD-A's is
+    always high, and those colours have bit 9 clear.
+
+    The MOD 21/1 board takes the video timing from two PROMs, and the others
+    from a GAL20V8 sync generator: IC18 on the MOD 9/2, labelled 92 and the
+    game code, and IC8 on the COMP MOD-A, labelled a-247.
 
     The GAL decodes counters clocked by a crystal divided by 4 into the
     blanking and the composite sync, and clears the counters at the end of
@@ -26,6 +41,8 @@
       games within 2 lines with it, not with pin 19)
 
     TODO:
+    - what puts the sprites in front of tile boards whose palette line goes
+      before theirs, on Bad Lands, Dragon Ninja, Raiden and Twin Cobra
     - pin 21, H6 inverted here: it makes Big Karnak's lines 448 pixels long,
       what its sprites fit, and doesn't change the other games
     - pin 23, high here: Euro League's horizontal sync moves with it
@@ -34,7 +51,7 @@
 ***************************************************************************/
 
 #include "emu.h"
-#include "gaelco_ms_timing.h"
+#include "gaelco_ms_video.h"
 
 #include "gaelco_ms_gal.h"
 
@@ -70,19 +87,20 @@ bool longest_run(std::vector<bool> const &bits, u16 &start, u16 &end)
 } // anonymous namespace
 
 
-device_gaelco_ms_timing_interface::device_gaelco_ms_timing_interface(const machine_config &mconfig, device_t &device, u8 tilemap_lead) :
-	device_interface(device, "gaelco_ms_timing"),
+device_gaelco_ms_video_interface::device_gaelco_ms_video_interface(const machine_config &mconfig, device_t &device, u8 tilemap_lead) :
+	device_interface(device, "gaelco_ms_video"),
 	m_origin_x(0),
 	m_origin_y(0),
 	m_hsync_to_visible(0),
 	m_hblank_to_visible(0),
 	m_vsync_to_visible(0),
-	m_tilemap_lead(tilemap_lead)
+	m_tilemap_lead(tilemap_lead),
+	m_palette_bank{ }
 {
 }
 
 
-void device_gaelco_ms_timing_interface::set_timing(screen_device &screen, u32 pixel_clock, u16 htotal, u16 hvisible,
+void device_gaelco_ms_video_interface::set_timing(screen_device &screen, u32 pixel_clock, u16 htotal, u16 hvisible,
 		u16 hblank, u16 hsync_end, u16 vtotal, u16 vvisible, u16 vblank, u16 vsync_end)
 {
 	m_hsync_to_visible = (hvisible + htotal - hsync_end) % htotal;
@@ -103,7 +121,7 @@ void device_gaelco_ms_timing_interface::set_timing(screen_device &screen, u32 pi
 	}
 }
 
-void device_gaelco_ms_timing_interface::set_timing_from_gal(screen_device &screen, u32 pixel_clock, u8 const *fuses,
+void device_gaelco_ms_video_interface::set_timing_from_gal(screen_device &screen, u32 pixel_clock, u8 const *fuses,
 		u32 length)
 {
 	gaelco_ms_gal gal(gaelco_ms_gal::type::GAL20V8_REGISTERED, fuses, length, make_bitmask<u32>(8) << 15, device().tag());
@@ -189,4 +207,15 @@ void device_gaelco_ms_timing_interface::set_timing_from_gal(screen_device &scree
 		fatalerror("%s: the GAL doesn't blank or sync the frames\n", device().tag());
 
 	set_timing(screen, pixel_clock, htotal, hvisible, hblank, hsync_end, vtotal, vvisible, vblank, vsync_end);
+}
+
+
+void device_gaelco_ms_video_interface::set_palette_banks_from_gal(u8 const *fuses, u32 length, u8 mask)
+{
+	gaelco_ms_gal const gal(gaelco_ms_gal::type::GAL16V8_COMPLEX, fuses, length, make_bitmask<u32>(3) << 13, device().tag());
+	for (u32 lines = 0; lines < m_palette_bank.size(); lines++)
+	{
+		u32 const pins = gal.pins((BIT(lines, 0) << 5) | (BIT(lines, 1) << 18) | (BIT(lines, 2) << 17) | (BIT(lines, 3) << 3));
+		m_palette_bank[lines] = BIT(pins, 13, 3) & mask;
+	}
 }

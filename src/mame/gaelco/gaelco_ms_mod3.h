@@ -5,60 +5,78 @@
 
 #pragma once
 
+#include "gaelco_ms_bus.h"
+
 #include <array>
 
 
-class gaelco_ms_mod3_decoder_device : public device_t
+class gaelco_ms_mod3_device_base : public gaelco_ms_decoder_device_base
 {
 public:
+	// the revisions of the board
+	enum class board : u8 { MOD3, MOD3_2, MOD3_4 };
+
+	void set_board(board revision) { m_board = revision; }
+
+protected:
 	// what drives each PROM address line
 	static constexpr u8 addr(u8 line) { return line; }
-	static constexpr u8 not_addr(u8 line) { return 0x10 | line; }
-	static constexpr u8 latch_bit(u8 bit) { return 0x20 | bit; }
-	static constexpr u8 WRITE = 0x30;
-	static constexpr u8 SELECT = 0x31; // which of the two CPUs of the 6809 sub board
-	static constexpr u8 HIGH = 0x32;
+	static constexpr u8 latch_bit(u8 bit) { return LATCH_BIT | bit; }
+	static constexpr u8 SECOND_CPU = 0x20; // high when the second CPU of the 6809 sub board has the bus
 
-	// installs the handlers for one area with the same PROM output
-	using install_delegate = device_delegate<void (memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch)>;
+	gaelco_ms_mod3_device_base(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock);
 
-	gaelco_ms_mod3_decoder_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
+	// device_t implementation
+	virtual void device_start() override ATTR_COLD;
+
+	virtual void latch_w(u8 data) = 0;
 
 	// sources of PROM address lines 0-8
 	void set_lines(const std::array<u8, 9> &lines) { m_lines = lines; }
-	// bank latch bits that change the map, including any wired around the PROM
-	void set_latch_mask(u8 mask) { m_latch_mask = mask; }
-	// whether the bank latch clears on reset; the PAL of the 6809 sub board keeps its bank bits
-	void set_latch_reset(bool reset) { m_latch_reset = reset; }
-	void set_select(u8 select) { m_select = select; }
-	template <typename T> void set_prom(T &&tag) { m_prom.set_tag(std::forward<T>(tag)); }
-	template <typename... T> void set_install_callback(T &&... args) { m_install_cb.set(std::forward<T>(args)...); }
+
+	// one view entry for each value of the latch bits that reach the PROM
+	void add_views(address_map &map, memory_view &view) ATTR_COLD;
+	void install_views(memory_view &view, bool second_cpu) ATTR_COLD;
+	u32 latch_view(u8 latch) const;
+
+private:
+	static constexpr u8 LATCH_BIT = 0x10;
+
+	u32 views() const ATTR_COLD;
+	u8 prom_output(offs_t address, u32 view, bool second_cpu) const ATTR_COLD;
+	void install(address_space_installer &space, offs_t start, offs_t end, u8 code) ATTR_COLD;
+
+	required_region_ptr<u8> m_rom;
+	required_region_ptr<u8> m_prom;
+	memory_share_creator<u8> m_ram;
+
+	board m_board;
+	std::array<u8, 9> m_lines;
+};
+
+
+// with one of the Z80 sub boards, whose CPU belongs to the driver
+class gaelco_ms_mod3_decoder_device : public gaelco_ms_mod3_device_base
+{
+public:
+	using gaelco_ms_mod3_device_base::addr;
+	using gaelco_ms_mod3_device_base::latch_bit;
+	using gaelco_ms_mod3_device_base::set_lines;
+
+	gaelco_ms_mod3_decoder_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
 
 	void map(address_map &map) ATTR_COLD;
-	void latch_w(u8 data);
-	u8 latch() const { return m_latch; }
 
 protected:
 	// device_t implementation
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
-	virtual void device_post_load() override ATTR_COLD;
+
+	// gaelco_ms_mod3_device_base implementation
+	virtual void latch_w(u8 data) override;
 
 private:
-	u8 decode(offs_t address, bool write, u8 latch) const ATTR_COLD;
-	u32 views() const ATTR_COLD;
-	u32 view_index(u8 latch) const;
-	u8 view_latch(u32 index) const ATTR_COLD;
-
-	required_region_ptr<u8> m_prom;
 	memory_view m_view;
-	install_delegate m_install_cb;
-
-	std::array<u8, 9> m_lines;
-	u8 m_latch_mask;
-	bool m_latch_reset;
-	u8 m_select;
-	u8 m_latch;
 };
 
 

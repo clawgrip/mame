@@ -47,9 +47,7 @@ public:
 		m_mod7(*this, "mod7"),
 		m_mod8(*this, "mod8"),
 		m_mod21(*this, "mod21"),
-		m_mod51(*this, "mod51"),
-		m_gfxdecode(*this, "gfxdecode"),
-		m_spriteram(*this, "spriteram")
+		m_mod51(*this, "mod51")
 	{ }
 
 	void lohtm(machine_config &config) ATTR_COLD;
@@ -63,14 +61,10 @@ private:
 	required_device<gaelco_ms_mod8_device> m_mod8;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
-	required_device<gfxdecode_device> m_gfxdecode;
-	required_shared_ptr<u16> m_spriteram;
 
-	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	// the cage pulls IC9 pin 16 low for a sprite pixel
 	u32 ic9_cage(bool sprite, u8, u32) { return sprite ? (1U << 16) : 0; }
-	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void program_map(address_map &map) ATTR_COLD;
 	void io_map(address_map &map) ATTR_COLD;
@@ -86,23 +80,13 @@ void loht_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &
 	x8 = BIT(color, 7);
 }
 
-u32 loht_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
-{
-	m_mod51->draw(m_mod7->sprite_bitmap(cliprect), cliprect, *m_gfxdecode->gfx(0));
-	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
-
-	return 0;
-}
-
 
 void loht_ms_state::program_map(address_map &map)
 {
 	map(0x00000, 0x7ffff).rom();
-	// the V30 sees the bytes of each word swapped
-	map(0x80000, 0x803ff).lrw8(NAME([this] (offs_t offset) -> u8 { return m_mod21->green_red_r(offset ^ 1); }), NAME([this] (offs_t offset, u8 data) { m_mod21->green_red_w(offset ^ 1, data); }));
-	map(0x80400, 0x807ff).lrw8(NAME([this] (offs_t offset) -> u8 { return m_mod21->blue_r(offset ^ 1); }), NAME([this] (offs_t offset, u8 data) { m_mod21->blue_w(offset ^ 1, data); }));
+	map(0x80000, 0x807ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::palette_r), FUNC(gaelco_ms_mod21_device::palette_w));
 	map(0xa0000, 0xa7fff).ram();
-	map(0xaa000, 0xaa7ff).ram().share(m_spriteram);
+	map(0xaa000, 0xaa7ff).rw(m_mod51, FUNC(gaelco_ms_mod51_device::list_r), FUNC(gaelco_ms_mod51_device::list_w));
 	map(0xd0000, 0xd3fff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<0>), FUNC(gaelco_ms_mod7_device::ram_w<0>));
 	map(0xd8000, 0xdbfff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<1>), FUNC(gaelco_ms_mod7_device::ram_w<1>));
 	map(0xdc000, 0xdffff).rw(m_mod7, FUNC(gaelco_ms_mod7_device::ram_r<2>), FUNC(gaelco_ms_mod7_device::ram_w<2>));
@@ -179,22 +163,6 @@ static INPUT_PORTS_START( lohtm )
 INPUT_PORTS_END
 
 
-static const gfx_layout spritelayout =
-{
-	16, 16,
-	RGN_FRAC(1, 4),
-	4,
-	{ RGN_FRAC(3, 4), RGN_FRAC(2, 4), RGN_FRAC(1, 4), RGN_FRAC(0, 4) },
-	{ STEP8(0, 1), STEP8(16 * 8, 1) },
-	{ STEP16(0, 8) },
-	32 * 8
-};
-
-static GFXDECODE_START( gfx_loht_ms )
-	GFXDECODE_ENTRY( "sprites", 0, spritelayout, 0x100, 16 )
-GFXDECODE_END
-
-
 void loht_ms_state::lohtm(machine_config &config)
 {
 	// basic machine hardware
@@ -205,23 +173,21 @@ void loht_ms_state::lohtm(machine_config &config)
 	// video hardware
 	screen_device &screen(SCREEN(config, "screen"));
 	screen.set_raw(28_MHz_XTAL / 4, 450, 0, 356, 278, 0, 256); // MOD 21/1 PROMs 204 and 209
-	screen.set_screen_update(FUNC(loht_ms_state::screen_update));
-	screen.set_palette(m_mod21);
+	screen.set_screen_update(m_mod7, FUNC(gaelco_ms_mod7_device::screen_update));
 	screen.screen_vblank().set_inputline(m_maincpu, 0, ASSERT_LINE);
-
-	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_loht_ms);
+	screen.set_palette(m_mod21);
 
 	GAELCO_MS_MOD21(config, m_mod21, 28_MHz_XTAL);
 	m_mod21->set_screen(screen);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod21);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
+	m_mod51->set_video_board(m_mod21);
 	m_mod51->set_sprite_callback(FUNC(loht_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
-	m_mod7->set_timing(m_mod21);
+	m_mod7->set_mod51(m_mod51);
+	m_mod7->set_video_board(m_mod21);
 	m_mod7->set_ram_line(12);
 	m_mod7->set_scroll_correction(LAYER_BACK, -2); // to the position of the original game
 	m_mod7->set_ic9_cage(FUNC(loht_ms_state::ic9_cage));
@@ -481,15 +447,15 @@ ROM_START( lohtm ) // really similar to lohtb, even if it runs on 'Modular Hardw
 	ROM_REGION( 0x20, "mod1:prom", 0 )
 	ROM_LOAD( "1_105_82s123n.ic20", 0x00, 0x20, CRC(14d72781) SHA1(372dc021d8aaf4aa6fd46e69a3d8f1c68113426f) )
 
-	ROM_REGION( 0x080000, "sprites", ROMREGION_INVERT ) // on MOD 5/1 board
-	ROM_LOAD( "5_lg_501.ic5",   0x00000, 0x10000, CRC(df5ac5ee) SHA1(5b45417ada402047d97dfb6cee6545686ad26e37) )
-	ROM_LOAD( "5_lg_503.ic14",  0x20000, 0x10000, CRC(45220b01) SHA1(83715cf155f91c82067d69f14b3b01ed77777b7d) )
-	ROM_LOAD( "5_lg_505.ic20",  0x40000, 0x10000, CRC(25b85cfc) SHA1(c7a9962165379193dc6553ed1f977795a79e0f78) )
-	ROM_LOAD( "5_lg_507.ic26",  0x60000, 0x10000, CRC(763fa4ec) SHA1(2d72b1b41f24ae299fde23869942c0b6bbb82363) )
-	ROM_LOAD( "5_lg_502.ic6",   0x10000, 0x10000, CRC(d7ecf849) SHA1(ab86a88eae21e054d4e8a740a60c7c6c198232d4) )
-	ROM_LOAD( "5_lg_504.ic15",  0x30000, 0x10000, CRC(35d1a808) SHA1(9378ff000104ecfb842b3b884197be82c43a01b4) )
-	ROM_LOAD( "5_lg_506.ic21",  0x50000, 0x10000, CRC(464d8579) SHA1(b5981f4865ee5439f0e330091927e6d97d29933f) )
-	ROM_LOAD( "5_lg_508.ic27",  0x70000, 0x10000, CRC(a73568c7) SHA1(8fe1867256708cc1ed76d1bed5566b1852b47c40) )
+	ROM_REGION( 0x80000, "mod51", ROMREGION_INVERT ) // on MOD 5/1 board
+	ROM_LOAD32_BYTE( "5_lg_501.ic5",   0x00003, 0x10000, CRC(df5ac5ee) SHA1(5b45417ada402047d97dfb6cee6545686ad26e37) )
+	ROM_LOAD32_BYTE( "5_lg_503.ic14",  0x00002, 0x10000, CRC(45220b01) SHA1(83715cf155f91c82067d69f14b3b01ed77777b7d) )
+	ROM_LOAD32_BYTE( "5_lg_505.ic20",  0x00001, 0x10000, CRC(25b85cfc) SHA1(c7a9962165379193dc6553ed1f977795a79e0f78) )
+	ROM_LOAD32_BYTE( "5_lg_507.ic26",  0x00000, 0x10000, CRC(763fa4ec) SHA1(2d72b1b41f24ae299fde23869942c0b6bbb82363) )
+	ROM_LOAD32_BYTE( "5_lg_502.ic6",   0x40003, 0x10000, CRC(d7ecf849) SHA1(ab86a88eae21e054d4e8a740a60c7c6c198232d4) )
+	ROM_LOAD32_BYTE( "5_lg_504.ic15",  0x40002, 0x10000, CRC(35d1a808) SHA1(9378ff000104ecfb842b3b884197be82c43a01b4) )
+	ROM_LOAD32_BYTE( "5_lg_506.ic21",  0x40001, 0x10000, CRC(464d8579) SHA1(b5981f4865ee5439f0e330091927e6d97d29933f) )
+	ROM_LOAD32_BYTE( "5_lg_508.ic27",  0x40000, 0x10000, CRC(a73568c7) SHA1(8fe1867256708cc1ed76d1bed5566b1852b47c40) )
 
 	// the PLDs of the board are read protected
 	ROM_REGION( 0xc00, "mod7", ROMREGION_ERASEFF ) // on MOD 7/4 board
@@ -511,19 +477,23 @@ ROM_START( lohtm ) // really similar to lohtb, even if it runs on 'Modular Hardw
 	ROM_FILL( 0x144, 0x0a, 0x00 )
 	ROM_FILL( 0x14e, 0x02, 0x02 )
 	ROM_FILL( 0x152, 0x05, 0x02 )
-	// IC9: from the top, the status layer, the sprites (pin 16), the front layer and the back one
+	// IC9: from the top, the status layer, the sprites (pin 16), the front layer and the back one; the first palette line for
+	// the layers and the second one for the sprites
 	ROM_FILL( 0x200, 0x02, 0x00 )
 	ROM_FILL( 0x202, 0x01, 0x08 )
 	ROM_FILL( 0x203, 0x01, 0x92 )
-	ROMX_FILL( 0x208, 0x0e1, 0xf7, ROM_SKIP(13) )
+	ROMX_FILL( 0x208, 0x0e1, 0xf7, ROM_SKIP(15) )
 	ROMX_FILL( 0x209, 0x0e1, 0xbf, ROM_SKIP(13) )
 	ROM_FILL( 0x20a, 0x01, 0xfe )
-	ROM_FILL( 0x248, 0x01, 0xfb )
+	ROMX_FILL( 0x250, 0x091, 0xfb, ROM_SKIP(15) )
 	ROM_FILL( 0x264, 0x01, 0xf3 )
+	ROM_FILL( 0x2a9, 0x01, 0x7f )
 	ROM_FILL( 0x2ea, 0x01, 0xfd )
-	ROM_FILL( 0x2ee, 0x17, 0x00 )
-	ROM_FILL( 0x30e, 0x03, 0x03 )
+	ROM_FILL( 0x2ed, 0x18, 0x00 )
+	ROMX_FILL( 0x30e, 0x006, 0x03, ROM_SKIP(4) )
+	ROM_FILL( 0x310, 0x01, 0x09 )
 	ROM_FILL( 0x311, 0x01, 0x01 )
+	ROM_FILL( 0x314, 0x01, 0x85 )
 	// IC44: 64 x 64 tiles a layer, the back one in the second RAM area, the front one in the first, and the status one in the
 	// first for rows 0-3 and in the third, which the program keeps blank, below them
 	ROM_FILL( 0x400, 0x02, 0x00 )
@@ -605,7 +575,6 @@ ROM_START( lohtm ) // really similar to lohtb, even if it runs on 'Modular Hardw
 	ROM_LOAD( "21_209_82s129an.ic12",     0x100, 0x100, CRC(7922a7ab) SHA1(e7ec2b1fc61bd7d2cf921bfc50d975f91b938e8a) )
 
 	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
-	ROM_LOAD( "51_p0503_pal16r6.ic46",     0x000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
 	// these were read protected
 	ROM_LOAD( "5_5136_gal16v8-25lp.ic9",   0x000, 0x117, NO_DUMP )
 	ROM_LOAD( "5_5236_gal16v8-25lp.ic8",   0x000, 0x117, NO_DUMP )

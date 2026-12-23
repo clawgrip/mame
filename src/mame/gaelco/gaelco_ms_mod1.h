@@ -5,11 +5,13 @@
 
 #pragma once
 
+#include "gaelco_ms_bus.h"
+
 #include "sound/msm5205.h"
 #include "sound/ymopn.h"
 
 
-class gaelco_ms_mod1_device_base : public device_t, public device_mixer_interface
+class gaelco_ms_mod1_device_base : public device_t, public device_mixer_interface, public device_gaelco_ms_board_interface
 {
 public:
 	template <typename T> void set_ym_clock(T &&clock)
@@ -27,13 +29,14 @@ public:
 	// 0-1: YM2203 #1 ports A and B (connector inputs), 2-3: YM2203 #2 ports A and B (DIP switches SW2 and SW1)
 	template <u32 N> auto in_callback() { return m_in_cb[N].bind(); }
 
-	void reset_w(int state) { m_cpu->set_input_line(INPUT_LINE_RESET, state ? ASSERT_LINE : CLEAR_LINE); }
-
 	// the top 16 bytes of the RAM, shared with the CPU board (16-bit boards see even bytes on D8-D15)
 	u8 host_r(offs_t offset);
 	void host_w(offs_t offset, u8 data);
 	u16 host16_r(offs_t offset);
 	void host16_w(offs_t offset, u16 data, u16 mem_mask = ~0);
+
+	// device_gaelco_ms_board_interface implementation
+	virtual void board_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) override ATTR_COLD;
 
 protected:
 	gaelco_ms_mod1_device_base(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock, int int_line, u8 int_ack, u8 nmi_ack);
@@ -42,7 +45,6 @@ protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
-	virtual void device_post_load() override ATTR_COLD;
 
 	void add_adpcm(machine_config &config) ATTR_COLD;
 	void program_map(address_map &map) ATTR_COLD;
@@ -54,7 +56,6 @@ private:
 	u8 ym_r(offs_t offset);
 	void ym_w(offs_t offset, u8 data);
 	void latch_w(u8 data);
-	void set_bank(u8 bank);
 	void int_w(int state);
 	void int_ack();
 	void nmi_ack();
@@ -78,7 +79,6 @@ private:
 	bool m_host_nmi;
 	bool m_rom_a15_output;
 	bool m_latch_int_ack;
-	u8 m_bank;
 };
 
 

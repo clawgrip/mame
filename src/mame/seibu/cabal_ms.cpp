@@ -26,7 +26,8 @@
     The MOD 1/4 board takes EPROM A15 from its decoder PROM, and its program acknowledges the M5205
     interrupt by writing 0x6002, next to the latch. The program copies the DIP switches to bytes 1 and
     3 of the shared RAM, and the 68000 forces switches SW1:6-8 (button inversion, flip screen and
-    trackball size) and SW2:7 off.
+    trackball size) and SW2:7 off. The board also answers at 0x3fff0, where the 68000 program wants a
+    word other than 0 (an erased EPROM area in the original game) to run the attract demo.
 
     TODO:
     - MOD 1/4 clocks
@@ -60,16 +61,10 @@ public:
 		m_mod4_tx(*this, "mod4_tx"),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
-		m_mod6(*this, "mod6"),
-		m_screen(*this, "screen"),
-		m_gfxdecode(*this, "gfxdecode"),
-		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
+		m_mod6(*this, "mod6")
 	{ }
 
 	void cabalm(machine_config &config) ATTR_COLD;
-
-protected:
-	virtual void machine_start() override ATTR_COLD;
 
 private:
 	required_device<cpu_device> m_maincpu;
@@ -79,27 +74,13 @@ private:
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
-	required_device<screen_device> m_screen;
-	required_device<gfxdecode_device> m_gfxdecode;
-
-	memory_share_creator<u16> m_spriteram;
-
-	u8 m_scroll[2][2]{}; // background and text boards
 
 	void tx_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
-	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
-	void vblank_irq(int state);
 
 	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
-
-
-void cabal_ms_state::machine_start()
-{
-	save_item(NAME(m_scroll));
-}
 
 
 void cabal_ms_state::tx_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
@@ -112,33 +93,21 @@ void cabal_ms_state::tx_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
 void cabal_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
 {
 	// code bits 8-11 in attribute bits 0-3, palette in bits 4-6 and flip X in bit 7; no colour bytes and no
-	// X bit 8, a list of 256 entries
+	// X bit 8, a list of 256 entries; the EPROMs hold the sprites upside down
 	code |= (attr & 0x0f) << 8;
 	palette = BIT(attr, 4, 3);
 	flipx = BIT(attr, 7);
+	flipy = true;
 }
 
 uint32_t cabal_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	// the program writes 0xe6 and 0 to both boards
-	for (int i = 0; i < 2; i++)
-	{
-		gaelco_ms_mod4_device &board = i ? *m_mod4_tx : *m_mod4_bg;
-		board.set_scrollx(m_scroll[i][0]);
-		board.set_scrolly(m_scroll[i][1]);
-	}
-
-	m_mod4_bg->draw(screen, bitmap, cliprect);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	// the program writes a scroll of 0xe6 and 0 to both boards
+	m_mod4_bg->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
+	m_mod51->draw(bitmap, cliprect);
 	m_mod4_tx->draw(screen, bitmap, cliprect);
 
 	return 0;
-}
-
-void cabal_ms_state::vblank_irq(int state)
-{
-	if (state)
-		m_maincpu->set_input_line(4, ASSERT_LINE);
 }
 
 
@@ -146,35 +115,15 @@ void cabal_ms_state::mod6_install(address_space_installer &space, offs_t start, 
 {
 	switch (select)
 	{
-	case 0x8: // MOD 21/1 palette
-		space.install_readwrite_handler(start, start + 0x3ff,
-				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
-		space.install_readwrite_handler(start + 0x400, start + 0x7ff,
-				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
-		break;
-
-	case 0x9: // MOD 51 sprite list
-		space.install_ram(start, start + 0x7ff, m_spriteram.target());
-		break;
-
 	case 0xb: // text and background MOD 4 boards, their scroll registers at 0x800
 	case 0xc:
 	{
-		u8 const which = (select == 0xb) ? 1 : 0;
-		gaelco_ms_mod4_device &board = which ? *m_mod4_tx : *m_mod4_bg;
+		gaelco_ms_mod4_device &board = (select == 0xb) ? *m_mod4_tx : *m_mod4_bg;
 		space.install_readwrite_handler(start, start + 0x7ff,
 				read16sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram_r)), write16s_delegate(board, FUNC(gaelco_ms_mod4_device::vram_w)));
-		space.install_write_handler(start + 0x800, start + 0x803,
-				write8sm_delegate(*this, [this, which] (offs_t offset, u8 data) { m_scroll[which][offset] = data; }, "scroll_w"), 0xff00);
+		space.install_write_handler(start + 0x800, start + 0x803, write8sm_delegate(board, FUNC(gaelco_ms_mod4_device::scroll8_w)));
 		break;
 	}
-
-	// MOD 1, A1-A3; it also answers at 0x3fff0, where the program wants a word other than 0 (an erased EPROM
-	// area in the original game) to run the attract demo
-	case 0xf:
-		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
-				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
-		break;
 	}
 }
 
@@ -240,22 +189,6 @@ static INPUT_PORTS_START( cabalm )
 INPUT_PORTS_END
 
 
-static const gfx_layout sprite_layout =
-{
-	16, 16,
-	RGN_FRAC(1, 1),
-	4,
-	{ 0, 8, 16, 24 },
-	{ STEP8(0, 1), STEP8(16 * 32, 1) },
-	{ STEP16(15 * 32, -32) },
-	16 * 16 * 4
-};
-
-static GFXDECODE_START( gfx_cabal_ms )
-	GFXDECODE_ENTRY( "sprites", 0, sprite_layout, 0x100, 8 )
-GFXDECODE_END
-
-
 void cabal_ms_state::cabalm(machine_config &config)
 {
 	// basic machine hardware
@@ -267,41 +200,39 @@ void cabal_ms_state::cabalm(machine_config &config)
 	m_mod6->set_eproms(5, 0x00000, 0x10000);
 	m_mod6->set_eproms(6, 0x10000, 0x10000);
 	m_mod6->set_eproms(4, 0x20000, 0x10000);
+	m_mod6->set_palette_board(m_mod21);
+	m_mod6->set_sprite_board(m_mod51);
+	m_mod6->set_sound_board(m_mod1);
 	m_mod6->set_install_callback(FUNC(cabal_ms_state::mod6_install));
 	m_mod6->irq_ack().set_inputline(m_maincpu, 4, CLEAR_LINE);
 
 	// video hardware
-	SCREEN(config, m_screen);
-	m_screen->set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 24, 248); // MOD 21/1 PROMs 201 and 202
-	m_screen->set_screen_update(FUNC(cabal_ms_state::screen_update));
-	m_screen->screen_vblank().set(FUNC(cabal_ms_state::vblank_irq));
-	m_screen->set_palette(m_mod21);
-
-	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_cabal_ms);
+	screen_device &screen(SCREEN(config, "screen"));
+	screen.set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 24, 248); // MOD 21/1 PROMs 201 and 202
+	screen.set_screen_update(FUNC(cabal_ms_state::screen_update));
+	screen.screen_vblank().set_inputline(m_maincpu, 4, ASSERT_LINE);
+	screen.set_palette(m_mod21);
 
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
-	m_mod21->set_screen(m_screen);
+	m_mod21->set_screen(screen);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod21);
+	m_mod51->set_video_board(m_mod21);
+	m_mod51->set_palette_line(1);
 	m_mod51->set_list(256, 0, false);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(cabal_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4_bg);
-	m_mod4_bg->set_timing(m_mod21);
-	m_mod4_bg->set_palette(m_mod21);
-	m_mod4_bg->set_color_base(0x300);
+	m_mod4_bg->set_video_board(m_mod21);
 	m_mod4_bg->set_half_lines(9);
 	m_mod4_bg->set_layout(TILEMAP_SCAN_ROWS, 16, 16);
 
 	GAELCO_MS_MOD4(config, m_mod4_tx);
-	m_mod4_tx->set_timing(m_mod21);
-	m_mod4_tx->set_palette(m_mod21);
+	m_mod4_tx->set_video_board(m_mod21);
+	m_mod4_tx->set_palette_line(0);
 	m_mod4_tx->set_tile_size(8);
 	m_mod4_tx->set_planes(2);
 	m_mod4_tx->set_layout(TILEMAP_SCAN_ROWS, 32, 32);
-	m_mod4_tx->set_transparent_pen(3);
 	m_mod4_tx->set_tile_callback(FUNC(cabal_ms_state::tx_tile_cb));
 
 	// sound hardware
@@ -343,7 +274,7 @@ ROM_START( cabalm )
 	ROM_LOAD16_BYTE( "mod_4-3_ca_401.ic17",   0x00001, 0x10000, CRC(fad717b2) SHA1(0654abf09c473f3b6c868f1198edd37e358fdd13) ) // 0x0000-0x3fff empty, the rest 4 copies of the same 8 KB
 	ROM_LOAD16_BYTE( "mod_4-3_ca_402.ic16",   0x00000, 0x10000, CRC(c203912c) SHA1(702a0f2841aa18cb4573128ca19cc4a8d8fa3f3e) ) // 0x0000-0x3fff empty, the rest 4 copies of the same 8 KB
 
-	ROM_REGION( 0x80000, "sprites", ROMREGION_INVERT ) // on MOD 51/3
+	ROM_REGION( 0x80000, "mod51", ROMREGION_INVERT ) // on MOD 51/3 board
 	ROM_LOAD32_BYTE( "mod_51-3_ca_501.ic43",  0x00003, 0x20000, CRC(9786bffd) SHA1(31341475f2c0dea6e4bc3e2f14888e52de03a6c7) )
 	ROM_LOAD32_BYTE( "mod_51-3_ca_502.ic42",  0x00002, 0x20000, CRC(8dc0ff51) SHA1(b4d4755ed31574cd0206d4d5f4f6ea23bc8bf27e) )
 	ROM_LOAD32_BYTE( "mod_51-3_ca_503.ic41",  0x00001, 0x20000, CRC(14d8720b) SHA1(f8438345482d244593d61d848e991cd28ff9997b) )
@@ -356,11 +287,10 @@ ROM_START( cabalm )
 	ROM_REGION( 0x20, "mod1:prom", 0 ) // on MOD 1/4 board
 	ROM_LOAD( "mod_1-4_112_82s123.ic20",      0x00000, 0x00020, CRC(267d835b) SHA1(056a86dafa13d476118ce019622d7af9461e2850) )
 
-	ROM_REGION( 0x200, "plds", ROMREGION_ERASEFF )
+	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_6-1_605_gal16v8.ic13",     0x00000, 0x00117, CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) )
 	ROM_LOAD( "mod_4-2a_p0403_pal16r8a.ic19", 0x00000, 0x00104, CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) )
 	ROM_LOAD( "mod_4-3_403_gal16v8.ic29",     0x00000, 0x00117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
-	ROM_LOAD( "mod_51-3_502_gal16v8.ic46",    0x00000, 0x00104, NO_DUMP )
 ROM_END
 
 } // anonymous namespace

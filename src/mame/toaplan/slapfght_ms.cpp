@@ -18,9 +18,9 @@
 
     The decoder PROM on the CPU sub board (P0312) maps the CPU address space in 256 byte areas from
     A8-A15 and bit 0 of the bank latch at 0xe900. With the bit set, the 16 KB EPROM replaces the
-    second half of the other one at 0x8000-0xbfff and the text layer area at 0xf000-0xffff becomes
-    EPROM, the MOD 51 sprite list (0xf400-0xf5ff), RAM, the palette (0xf800-0xfaff and 0xfc00-0xffff)
-    and the interrupt acknowledge (0xfb00-0xfbff).
+    second EPROM at 0x8000-0xbfff and the text layer area at 0xf000-0xffff becomes EPROM, the MOD 51
+    sprite list (0xf400-0xf5ff), RAM, the palette (0xf800-0xfaff and 0xfc00-0xffff) and the interrupt
+    acknowledge (0xfb00-0xfbff).
 
     The program keeps the sprite list and the scroll registers of the original game in the RAM at
     0xe000-0xe8ff. Its interrupt routine converts the list into the MOD 51 format every other frame,
@@ -31,12 +31,16 @@
     The NMI has to come at the start of the vertical blank, like the interrupt: the copy takes 28 of
     its 42 lines. The sub board seems to join both CPU pins.
 
+    The program still writes to the output latch of the original game (I/O ports 00-0f), which the
+    MOD 3 boards don't have: the bank bit has moved to 0xe900 and the interrupt enable one is never
+    set. Nothing resets the sound CPU.
+
     The visible area is smaller than the one of the original game (296 x 240), so the program moves the
     weapon bar from text column 1 to 4. Its text is then all in columns 4-35 and rows 3-30.
 
-    The program never flips the screen: as slapfighb1's, it only sets the flip output of the original
-    game's latch off at boot (I/O port 3), the flip screen switch just moves the playfield and the
-    sprites, and the sound program passes the cabinet switch as upright.
+    The program never flips the screen: as slapfighb1's, it only sets the flip output of that latch off
+    at boot (I/O port 3), the flip screen switch just moves the playfield and the sprites, and the sound
+    program passes the cabinet switch as upright.
 
     TODO:
     - check that the INT and NMI pins are joined, the photos of the sub board aren't clear;
@@ -59,14 +63,11 @@
 #include "../gaelco/gaelco_ms_mod51.h"
 
 #include "cpu/z80/z80.h"
-#include "machine/74259.h"
 
 #include "screen.h"
 #include "speaker.h"
 
 #include "multibyte.h"
-
-#include <algorithm>
 
 
 namespace {
@@ -83,20 +84,10 @@ public:
 		m_mod4_fix(*this, "mod4_fix"),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
-		m_screen(*this, "screen"),
-		m_gfxdecode(*this, "gfxdecode"),
-		m_rom(*this, "maincpu"),
-		m_ram(*this, "ram", 0x2000, ENDIANNESS_LITTLE),
-		m_ram2(*this, "ram2", 0x900, ENDIANNESS_LITTLE),
-		m_spriteram(*this, "spriteram", 0x200, ENDIANNESS_LITTLE)
+		m_ram2(*this, "ram2", 0x900, ENDIANNESS_LITTLE)
 	{ }
 
-	void slapfighm(machine_config &config);
-
-	void init_decryption();
-
-protected:
-	virtual void machine_start() override ATTR_COLD;
+	void slapfighm(machine_config &config) ATTR_COLD;
 
 private:
 	required_device<cpu_device> m_maincpu;
@@ -106,23 +97,10 @@ private:
 	required_device<gaelco_ms_mod4_device> m_mod4_fix;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
-	required_device<screen_device> m_screen;
-	required_device<gfxdecode_device> m_gfxdecode;
 
-	required_region_ptr<u8> m_rom;
-	memory_share_creator<u8> m_ram;
 	memory_share_creator<u8> m_ram2;
-	memory_share_creator<u8> m_spriteram;
 
-	u8 m_fix_scroll[4] = { };
-
-	void set_irq_lines(int state);
-	void vblank_irq(int state);
-	u8 irq_ack_r();
-	void irq_ack_w(u8 data);
-	void sound_reset_w(int state);
-
-	void mod3_install(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch) ATTR_COLD;
+	void mod3_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 	void fix_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
@@ -150,160 +128,34 @@ uint32_t slapfght_ms_state::screen_update(screen_device &screen, bitmap_ind16 &b
 {
 	m_mod4_pf->set_scrollx(get_u16le(&m_ram2[0x820]));
 	m_mod4_pf->set_scrolly(m_ram2[0x822]);
-	m_mod4_fix->set_scrollx(get_u16le(m_fix_scroll));
-	m_mod4_fix->set_scrolly(m_fix_scroll[2]);
 
-	m_mod4_pf->draw(screen, bitmap, cliprect);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	m_mod4_pf->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
+	m_mod51->draw(bitmap, cliprect);
 	m_mod4_fix->draw(screen, bitmap, cliprect);
 
 	return 0;
 }
 
 
-void slapfght_ms_state::set_irq_lines(int state)
+void slapfght_ms_state::mod3_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	m_maincpu->set_input_line(INPUT_LINE_NMI, state);
-	m_maincpu->set_input_line(0, state);
-}
-
-void slapfght_ms_state::vblank_irq(int state)
-{
-	if (state)
-		set_irq_lines(ASSERT_LINE);
-}
-
-u8 slapfght_ms_state::irq_ack_r()
-{
-	if (!machine().side_effects_disabled())
-		set_irq_lines(CLEAR_LINE);
-
-	return 0xff;
-}
-
-void slapfght_ms_state::irq_ack_w(u8 data)
-{
-	set_irq_lines(CLEAR_LINE);
-}
-
-void slapfght_ms_state::sound_reset_w(int state)
-{
-	m_mod1->reset_w(!state);
-}
-
-void slapfght_ms_state::machine_start()
-{
-	save_item(NAME(m_fix_scroll));
-}
-
-
-void slapfght_ms_state::mod3_install(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch)
-{
-	if (BIT(code, 7))
+	switch (select)
 	{
-		u8 const socket = BIT(code, 4, 3);
-		if (socket == 6)
-		{
-			// 8 KB RAM
-			if (write)
-				view.install_writeonly(start, end, &m_ram[start & 0x1fff]);
-			else
-				view.install_rom(start, end, &m_ram[start & 0x1fff]);
-		}
-		else if (!write)
-		{
-			// EPROMs: 303, 302 and the 16 KB 301
-			switch (socket)
-			{
-			case 0: view.install_rom(start, end, &m_rom[0x00000 | (start & 0x7fff)]); break;
-			case 2: view.install_rom(start, end, &m_rom[0x08000 | (start & 0x7fff)]); break;
-			case 4: view.install_rom(start, end, &m_rom[0x10000 | (start & 0x3fff)]); break;
-			}
-		}
-		else if ((socket == 4) && BIT(start, 14))
-		{
-			view.install_write_handler(start, end, write8smo_delegate(*m_mod3, FUNC(gaelco_ms_mod3_decoder_device::latch_w)));
-		}
-		return;
+	case 0xb: // MOD 4 boards for the text layer and the playfield
+	case 0xd:
+	{
+		gaelco_ms_mod4_device &board = (select == 0xb) ? *m_mod4_fix : *m_mod4_pf;
+		space.install_readwrite_handler(start, end,
+				read8sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram8_r)), write8sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram8_w)));
+		break;
 	}
 
-	// the boards tell their areas apart with the lower address lines
-	switch (code)
-	{
-	case 0x7d: // MOD 1 board
-		for (offs_t page = start; page < end; page += 0x100)
-		{
-			if (write)
-				view.install_write_handler(page, page + 0x0f, 0, 0xf0, 0, write8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_w)));
-			else
-				view.install_read_handler(page, page + 0x0f, 0, 0xf0, 0, read8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_r)));
-		}
+	case 0xc: // text layer scroll registers
+		space.install_write_handler(start, end, write8sm_delegate(*m_mod4_fix, FUNC(gaelco_ms_mod4_device::scroll8_w)));
 		break;
 
-	case 0x75: // MOD 4 boards for the playfield and the text layer, A11 selects the attributes
-	case 0x6d:
-		for (offs_t area = start; area < end; area += 0x800)
-		{
-			gaelco_ms_mod4_device &board = (code == 0x75) ? *m_mod4_pf : *m_mod4_fix;
-			offs_t const last = std::min<offs_t>(end, area | 0x7ff);
-			if (write)
-			{
-				view.install_write_handler(area, last, BIT(area, 11) ?
-						write8sm_delegate(board, FUNC(gaelco_ms_mod4_device::attr_w)) :
-						write8sm_delegate(board, FUNC(gaelco_ms_mod4_device::code_w)));
-			}
-			else
-			{
-				view.install_read_handler(area, last, BIT(area, 11) ?
-						read8sm_delegate(board, FUNC(gaelco_ms_mod4_device::attr_r)) :
-						read8sm_delegate(board, FUNC(gaelco_ms_mod4_device::code_r)));
-			}
-		}
-		break;
-
-	case 0x79: // RAM, sprite list and scroll registers in the original game
-		if (write)
-			view.install_writeonly(start, end, &m_ram2[start - 0xe000]);
-		else
-			view.install_rom(start, end, &m_ram2[start - 0xe000]);
-		break;
-
-	case 0x71: // text layer scroll registers
-		if (write)
-			view.install_write_handler(start, end, write8sm_delegate(*this, NAME([this] (offs_t offset, u8 data) { m_fix_scroll[offset & 3] = data; })));
-		break;
-
-	case 0x65: // MOD 51 sprite list
-		if (write)
-			view.install_writeonly(start, end, &m_spriteram[start & 0x1ff]);
-		else
-			view.install_rom(start, end, &m_spriteram[start & 0x1ff]);
-		break;
-
-	case 0x43: // interrupt acknowledge, the interrupt routine reads 0xfb00
-		if (write)
-			view.install_write_handler(start, end, write8smo_delegate(*this, FUNC(slapfght_ms_state::irq_ack_w)));
-		else
-			view.install_read_handler(start, end, read8smo_delegate(*this, FUNC(slapfght_ms_state::irq_ack_r)));
-		break;
-
-	case 0x61: // palette, A10 selects the blue byte
-		for (offs_t area = start; area < end; area = (area | 0x3ff) + 1)
-		{
-			offs_t const last = std::min<offs_t>(end, area | 0x3ff);
-			if (write)
-			{
-				view.install_write_handler(area, last, BIT(area, 10) ?
-						write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)) :
-						write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
-			}
-			else
-			{
-				view.install_read_handler(area, last, BIT(area, 10) ?
-						read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)) :
-						read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)));
-			}
-		}
+	case 0xe: // RAM, sprite list and scroll registers in the original game
+		space.install_ram(start, end, &m_ram2[start & 0x0fff]);
 		break;
 	}
 }
@@ -317,7 +169,7 @@ void slapfght_ms_state::main_prg_map(address_map &map)
 void slapfght_ms_state::main_io_map(address_map &map)
 {
 	map.global_mask(0xff);
-	map(0x00, 0x0f).w("mainlatch", FUNC(ls259_device::write_a0));
+	map(0x00, 0x0f).nopw(); // output latch of the original game
 }
 
 static INPUT_PORTS_START( slapfighm )
@@ -369,22 +221,6 @@ static INPUT_PORTS_START( slapfighm )
 INPUT_PORTS_END
 
 
-static const gfx_layout spritelayout =
-{
-	16,16,
-	RGN_FRAC(1,1),
-	4,
-	{ 0,8,16,24 },
-	{ 0,1,2,3,4,5,6,7, 512,513,514,515,516,517,518,519 },
-	{ STEP16(0,32) },
-	16 * 16 * 4
-};
-
-static GFXDECODE_START( gfx_slapfighm)
-	GFXDECODE_ENTRY( "sprites", 0, spritelayout, 0x200, 16 )
-GFXDECODE_END
-
-
 void slapfght_ms_state::slapfighm(machine_config &config)
 {
 	// basic machine hardware
@@ -394,48 +230,49 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 
 	using decoder = gaelco_ms_mod3_decoder_device;
 	GAELCO_MS_MOD3_DECODER(config, m_mod3);
+	m_mod3->set_board(decoder::board::MOD3);
 	m_mod3->set_lines({ decoder::addr(8), decoder::addr(9), decoder::addr(10), decoder::addr(11), decoder::addr(12), decoder::addr(13), decoder::addr(14), decoder::addr(15), decoder::latch_bit(0) });
-	m_mod3->set_latch_mask(0x01);
+	m_mod3->set_palette_board(m_mod21);
+	m_mod3->set_sprite_board(m_mod51);
+	m_mod3->set_sound_board(m_mod1);
 	m_mod3->set_install_callback(FUNC(slapfght_ms_state::mod3_install));
-
-	ls259_device &mainlatch(LS259(config, "mainlatch"));
-	mainlatch.q_out_cb<0>().set(FUNC(slapfght_ms_state::sound_reset_w));
+	m_mod3->irq_ack().set_inputline(m_maincpu, INPUT_LINE_NMI, CLEAR_LINE);
+	m_mod3->irq_ack().append_inputline(m_maincpu, INPUT_LINE_IRQ0, CLEAR_LINE);
 
 	// video hardware
-	SCREEN(config, m_screen);
-	m_screen->set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 16, 240); // MOD 21/1 PROMs 201 and 203
-	m_screen->set_screen_update(FUNC(slapfght_ms_state::screen_update));
-	m_screen->screen_vblank().set(FUNC(slapfght_ms_state::vblank_irq));
-	m_screen->set_palette(m_mod21);
-
-	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_slapfighm);
+	screen_device &screen(SCREEN(config, "screen"));
+	screen.set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 16, 240); // MOD 21/1 PROMs 201 and 203
+	screen.set_screen_update(FUNC(slapfght_ms_state::screen_update));
+	screen.screen_vblank().set_inputline(m_maincpu, INPUT_LINE_NMI, ASSERT_LINE); // joined, see the TODO
+	screen.screen_vblank().append_inputline(m_maincpu, INPUT_LINE_IRQ0, ASSERT_LINE);
+	screen.set_palette(m_mod21);
 
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
-	m_mod21->set_screen(m_screen);
+	m_mod21->set_screen(screen);
 	m_mod21->set_vertical_correction(1); // see the TODO
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod21);
+	m_mod51->set_video_board(m_mod21);
+	m_mod51->set_palette_line(1); // or the playfield's: the program writes the same colours for both
 	m_mod51->set_list(128, 0, false); // no colour bytes
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return m_spriteram[offset]; });
 	m_mod51->set_sprite_callback(FUNC(slapfght_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4_pf);
-	m_mod4_pf->set_palette(m_mod21);
-	m_mod4_pf->set_timing(m_mod21);
+	m_mod4_pf->set_video_board(m_mod21);
+	m_mod4_pf->set_palette_line(2);
 	m_mod4_pf->set_scroll_correction(-2, 0); // see the TODO
-	m_mod4_pf->set_color_base(0x100); // the program writes the same colours at 0x100 and 0x200
 	m_mod4_pf->set_tile_size(8);
 	m_mod4_pf->set_layout(TILEMAP_SCAN_ROWS, 64, 32);
+	m_mod4_pf->set_byte_line(11);
 
 	GAELCO_MS_MOD4(config, m_mod4_fix);
-	m_mod4_fix->set_palette(m_mod21);
-	m_mod4_fix->set_timing(m_mod21);
+	m_mod4_fix->set_video_board(m_mod21);
+	m_mod4_fix->set_palette_line(0);
 	m_mod4_fix->set_scroll_correction(-2, 0);
 	m_mod4_fix->set_tile_size(8);
 	m_mod4_fix->set_planes(2);
 	m_mod4_fix->set_layout(TILEMAP_SCAN_ROWS, 64, 32);
-	m_mod4_fix->set_transparent_pen(3);
+	m_mod4_fix->set_byte_line(11);
 	m_mod4_fix->set_tile_callback(FUNC(slapfght_ms_state::fix_tile_cb));
 
 	// sound hardware
@@ -452,10 +289,14 @@ void slapfght_ms_state::slapfighm(machine_config &config)
 }
 
 ROM_START( slapfighm )
-	ROM_REGION( 0x14000, "maincpu", 0 ) // on MOD. 3 board
-	ROM_LOAD( "3_cpu_fi_303.ic12-512", 0x0000,  0x8000, CRC(639b0817) SHA1(0999d447d1cc182c5d1fb1be91e47f1e64675a78) ) // 27256
-	ROM_LOAD( "3_cpu_fi_302.ic13-512", 0x8000,  0x8000, CRC(97403de3) SHA1(b96acd3b4bbe6e6dc060255aaa1b237100c41847) ) // 27256
-	ROM_LOAD( "3_cpu_fi_301.ic14-513", 0x10000, 0x4000, CRC(c63b02fe) SHA1(8d1991780b7aed718f60b6a8f5de7571682fb713) ) // 27128, identical to the original once decrypted
+	ROM_REGION( 0x30000, "mod3", 0 ) // on MOD. 3 board
+	ROM_LOAD( "3_cpu_fi_303.ic12-512", 0x00000, 0x8000, CRC(639b0817) SHA1(0999d447d1cc182c5d1fb1be91e47f1e64675a78) ) // 27256
+	ROM_LOAD( "3_cpu_fi_302.ic13-512", 0x10000, 0x8000, CRC(97403de3) SHA1(b96acd3b4bbe6e6dc060255aaa1b237100c41847) ) // 27256
+	ROM_LOAD( "3_cpu_fi_301.ic14-513", 0x20000, 0x4000, CRC(c63b02fe) SHA1(8d1991780b7aed718f60b6a8f5de7571682fb713) ) // 27128, identical to the original once decrypted
+	ROM_RELOAD(                        0x24000, 0x4000 )
+
+	ROM_REGION( 0x200, "mod3:prom", 0 ) // on the CPU sub board, address decoder
+	ROM_LOAD( "3-sub_cpu_p0312_82s147.bin", 0x000, 0x200, CRC(28d906a7) SHA1(da11a515aa798c0fb687d8617461b0372364b332) )
 
 	ROM_REGION( 0x4000, "mod1", 0 ) // on MOD 1 board
 	ROM_LOAD( "1_snd_fi_0101.ic12", 0x0000, 0x4000, CRC(4e3ae13e) SHA1(4ab29064f3a4cb4fd70a9eb8ddbffb4f5ee74057) ) // 1xxxxxxxxxxxxx = 0xFF
@@ -476,7 +317,7 @@ ROM_START( slapfighm )
 	ROM_LOAD32_BYTE( "4-2-b_fi_4a02.ic16", 0x00002, 0x8000, CRC(5faeeea3) SHA1(696fba24bcf1f3a7e914a4403854da5eededaf7f) )
 	ROM_LOAD32_BYTE( "4-2-b_fi_4a01.ic17", 0x00003, 0x8000, CRC(974e2ea9) SHA1(3840550fc3a833828dad8f3e300d2ea583d69ce7) )
 
-	ROM_REGION( 0x20000, "sprites", ROMREGION_INVERT ) // on MOD 51/1 board, different format from the original
+	ROM_REGION( 0x20000, "mod51", ROMREGION_INVERT ) // on MOD 51/1 board, different format from the original
 	ROM_LOAD32_BYTE( "51-1_fi_504.ic40", 0x0000, 0x8000, CRC(b80afe0a) SHA1(02efc3cb0c968d24ae0da4d16515c244f59d1d93) )
 	ROM_LOAD32_BYTE( "51-1_fi_503.ic41", 0x0001, 0x8000, CRC(b03543cf) SHA1(2b8f0e8c60dbccc40e82f4af799d151efc259d52) )
 	ROM_LOAD32_BYTE( "51-1_fi_502.ic42", 0x0002, 0x8000, CRC(9bf4f6a4) SHA1(a4b1287258d1635108b349805f15ae25224e2ab6) )
@@ -486,21 +327,12 @@ ROM_START( slapfighm )
 	ROM_LOAD( "21-1_p0201_82s129.ic5",  0x000, 0x100, CRC(2697da58) SHA1(e62516b886ff6e204b718e5f0c6ce2712e4b7fc5) )
 	ROM_LOAD( "21-1_p0203_82s129.ic12", 0x100, 0x100, CRC(d56e29b4) SHA1(d94157a9cd75d1f6d305f3d48291d0ae4c41e006) )
 
-	ROM_REGION( 0x200, "mod3", 0 ) // on the CPU sub board, address decoder
-	ROM_LOAD( "3-sub_cpu_p0312_82s147.bin", 0x000, 0x200, CRC(28d906a7) SHA1(da11a515aa798c0fb687d8617461b0372364b332) )
-
 	ROM_REGION( 0x104, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "4-2_0400_pal16r6acn.ic29", 0x000, 0x104, NO_DUMP )
 	ROM_LOAD( "4-2-b_pal16r6_p0400.ic29", 0x000, 0x104, NO_DUMP )
-	ROM_LOAD( "51-1_p0503_pal16r6.ic46",  0x000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
 ROM_END
-
-void slapfght_ms_state::init_decryption()
-{
-	gaelco_ms_mod3_descramble(&m_rom[0], m_rom.bytes());
-}
 
 } // anonymous namespace
 
 
-GAME( 199?, slapfighm, alcon, slapfighm, slapfighm, slapfght_ms_state, init_decryption, ROT270, "bootleg (Gaelco / Ervisa)", "Slap Fight (Modular System)", MACHINE_SUPPORTS_SAVE )
+GAME( 199?, slapfighm, alcon, slapfighm, slapfighm, slapfght_ms_state, empty_init, ROT270, "bootleg (Gaelco / Ervisa)", "Slap Fight (Modular System)", MACHINE_SUPPORTS_SAVE )

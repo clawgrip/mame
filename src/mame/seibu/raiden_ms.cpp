@@ -222,15 +222,10 @@ public:
 		m_mod1(*this, "mod1"),
 		m_mod4(*this, "mod4_%u", 1U),
 		m_mod21(*this, "mod21"),
-		m_mod51(*this, "mod51"),
-		m_screen(*this, "screen"),
-		m_spriteram(*this, "spriteram"),
-		m_scrollram1(*this, "scrollram1"),
-		m_scrollram2(*this, "scrollram2"),
-		m_gfxdecode(*this, "gfxdecode")
+		m_mod51(*this, "mod51")
 	{ }
 
-	void raidenm(machine_config &config);
+	void raidenm(machine_config &config) ATTR_COLD;
 
 private:
 	required_device<cpu_device> m_maincpu;
@@ -239,13 +234,7 @@ private:
 	required_device_array<gaelco_ms_mod4_device, 3> m_mod4;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
-	required_device<screen_device> m_screen;
-	required_shared_ptr<uint16_t> m_spriteram;
-	required_shared_ptr<uint16_t> m_scrollram1;
-	required_shared_ptr<uint16_t> m_scrollram2;
-	required_device<gfxdecode_device> m_gfxdecode;
 
-	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
@@ -268,10 +257,11 @@ void raiden_ms_state::raidenm_map(address_map &map)
 	map(0x0b000, 0x0b00f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
 
 	map(0x0c000, 0x0cfff).rw(m_mod4[2], FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	map(0x0d800, 0x0dfff).ram().share(m_spriteram);
+	map(0x0c900, 0x0c903).w(m_mod4[2], FUNC(gaelco_ms_mod4_device::scroll_swapped_w)); // written once, with 0xc0 and 0xff
+	map(0x0d800, 0x0dfff).rw(m_mod51, FUNC(gaelco_ms_mod51_device::list_r), FUNC(gaelco_ms_mod51_device::list_w));
 
-	map(0x0f100, 0x0f103).ram().share(m_scrollram1);
-	map(0x0f900, 0x0f903).ram().share(m_scrollram2);
+	map(0x0f100, 0x0f103).w(m_mod4[1], FUNC(gaelco_ms_mod4_device::scroll_swapped_w));
+	map(0x0f900, 0x0f903).w(m_mod4[0], FUNC(gaelco_ms_mod4_device::scroll_swapped_w));
 
 	map(0xa0000, 0xfffff).rom();
 }
@@ -281,9 +271,7 @@ void raiden_ms_state::raidenm_sub_map(address_map &map)
 	map(0x00000, 0x01fff).ram();
 	map(0x02000, 0x027ff).rw(m_mod4[0], FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
 	map(0x02800, 0x02fff).rw(m_mod4[1], FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
-	// the V30 sees each entry at the other byte of its word
-	map(0x03000, 0x033ff).lrw8(NAME([this] (offs_t offset) -> u8 { return m_mod21->green_red_r(offset ^ 1); }), NAME([this] (offs_t offset, u8 data) { m_mod21->green_red_w(offset ^ 1, data); }));
-	map(0x03400, 0x037ff).lrw8(NAME([this] (offs_t offset) -> u8 { return m_mod21->blue_r(offset ^ 1); }), NAME([this] (offs_t offset, u8 data) { m_mod21->blue_w(offset ^ 1, data); }));
+	map(0x03000, 0x037ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::palette_r), FUNC(gaelco_ms_mod21_device::palette_w));
 	map(0x03800, 0x03fff).ram();
 
 	map(0x04000, 0x04fff).ram().share("shared_ram");
@@ -306,29 +294,18 @@ void raiden_ms_state::text_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
 
 void raiden_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
 {
-	// code bits 8-13 in attribute bits 0-5, flip X in colour byte bit 5, flip Y in bit 6 and X bit 8 in bit 7
-	code |= (attr & 0x3f) << 8;
-	flipx = BIT(color, 5);
-	flipy = BIT(color, 6);
-	x8 = BIT(color, 7);
+	// code bits 8-11 in attribute bits 0-3, flip X in bit 5, flip Y in bit 6 and X bit 8 inverted in bit 7
+	code |= (attr & 0x0f) << 8;
+	flipx = BIT(attr, 5);
+	flipy = BIT(attr, 6);
+	x8 = BIT(~attr, 7);
 }
 
 uint32_t raiden_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	bitmap.fill(0, cliprect);
-
-	m_mod4[1]->set_scrollx(swapendian_int16(m_scrollram1[0]));
-	m_mod4[1]->set_scrolly(swapendian_int16(m_scrollram1[1]));
-	m_mod4[0]->set_scrollx(swapendian_int16(m_scrollram2[0]));
-	m_mod4[0]->set_scrolly(swapendian_int16(m_scrollram2[1]));
-
-	// the text board's registers are in its RAM area, written once with 0xc000 and 0xff00; it takes the upper byte
-	m_mod4[2]->set_scrollx(m_mod4[2]->vram_r(0x480) >> 8);
-	m_mod4[2]->set_scrolly(m_mod4[2]->vram_r(0x481) >> 8);
-
-	m_mod4[0]->draw(screen, bitmap, cliprect);
+	m_mod4[0]->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
 	m_mod4[1]->draw(screen, bitmap, cliprect);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(bitmap, cliprect);
 	m_mod4[2]->draw(screen, bitmap, cliprect);
 
 	return 0;
@@ -401,22 +378,6 @@ static INPUT_PORTS_START( raidenm )
 	PORT_DIPSETTING(    0x80, DEF_STR( On ) )
 INPUT_PORTS_END
 
-static const gfx_layout tiles16x16x4_layout =
-{
-	16,16,
-	RGN_FRAC(1,1),
-	4,
-	{ 0,8,16,24 },
-	{ 0,1,2,3,4,5,6,7, 512,513,514,515,516,517,518,519 },
-	{ STEP16(0,32) },
-	16 * 16 * 4
-};
-
-
-static GFXDECODE_START( gfx_raiden_ms )
-	GFXDECODE_ENTRY( "sprites", 0, tiles16x16x4_layout, 0x200, 16 )
-GFXDECODE_END
-
 IRQ_CALLBACK_MEMBER(raiden_ms_state::vector_r)
 {
 	// both CPUs points at the same vector
@@ -446,41 +407,34 @@ void raiden_ms_state::raidenm(machine_config &config)
 	m_subcpu->set_irq_acknowledge_callback(FUNC(raiden_ms_state::vector_r));
 
 	// Video hardware
-	SCREEN(config, m_screen);
-	m_screen->set_raw(24_MHz_XTAL / 4, 384, 0, 256, 266, 0, 224); // MOD 21/1 PROMs 211 and 202
-	m_screen->set_screen_update(FUNC(raiden_ms_state::screen_update));
-	m_screen->set_palette(m_mod21);
-	m_screen->screen_vblank().set(FUNC(raiden_ms_state::vblank_irq));
-
-	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_raiden_ms);
+	screen_device &screen(SCREEN(config, "screen"));
+	screen.set_raw(24_MHz_XTAL / 4, 384, 0, 256, 266, 0, 224); // MOD 21/1 PROMs 211 and 202
+	screen.set_screen_update(FUNC(raiden_ms_state::screen_update));
+	screen.screen_vblank().set(FUNC(raiden_ms_state::vblank_irq));
+	screen.set_palette(m_mod21);
 
 	GAELCO_MS_MOD21(config, m_mod21, 24_MHz_XTAL);
-	m_mod21->set_screen(m_screen);
+	m_mod21->set_screen(screen);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod21);
+	m_mod51->set_video_board(m_mod21);
+	m_mod51->set_palette_line(2);
 	m_mod51->set_list(256, 0x400, true);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(raiden_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4[0]);
-	m_mod4[0]->set_timing(m_mod21);
-	m_mod4[0]->set_palette(m_mod21);
-	m_mod4[0]->set_color_base(0x300);
+	m_mod4[0]->set_video_board(m_mod21);
 	m_mod4[0]->set_layout(TILEMAP_SCAN_COLS, 32, 32);
 
 	GAELCO_MS_MOD4(config, m_mod4[1]);
-	m_mod4[1]->set_timing(m_mod21);
-	m_mod4[1]->set_palette(m_mod21);
-	m_mod4[1]->set_color_base(0x100);
+	m_mod4[1]->set_video_board(m_mod21);
+	m_mod4[1]->set_palette_line(1);
 	m_mod4[1]->set_layout(TILEMAP_SCAN_COLS, 32, 32);
-	m_mod4[1]->set_transparent_pen(15);
 
 	GAELCO_MS_MOD4(config, m_mod4[2]);
-	m_mod4[2]->set_timing(m_mod21);
-	m_mod4[2]->set_palette(m_mod21);
+	m_mod4[2]->set_video_board(m_mod21);
+	m_mod4[2]->set_palette_line(0);
 	m_mod4[2]->set_tile_size(8);
-	m_mod4[2]->set_transparent_pen(15);
 	m_mod4[2]->set_tile_callback(FUNC(raiden_ms_state::text_tile_cb));
 
 	// Sound hardware
@@ -534,7 +488,7 @@ ROM_START( raidenm )
 	ROM_LOAD32_BYTE( "msraid_4-3-3_rd402.ic15",  0x00002, 0x08000, CRC(55dd887b) SHA1(efa687afe0b19fc741626b8fe5cd6ab541874396) )
 	ROM_LOAD32_BYTE( "msraid_4-3-3_rd401.ic14",  0x00003, 0x08000, CRC(da82ab5d) SHA1(462db31a3cc1494fdc163d5abdf6d74a182a1421) )
 
-	ROM_REGION( 0x80000, "sprites", ROMREGION_INVERT ) // on MOD 51/3 board
+	ROM_REGION( 0x80000, "mod51", ROMREGION_INVERT ) // on MOD 51/3 board
 	ROM_LOAD32_BYTE( "msraid_51-3_rd501.ic43",   0x00003, 0x20000, CRC(fcd1fc21) SHA1(465036348f19dd3ff999c12e6591b172a7fb621e) )
 	ROM_LOAD32_BYTE( "msraid_51-3_rd502.ic42",   0x00002, 0x20000, CRC(faba2544) SHA1(1d32b370f43bf6f7cb3bbe052775e52403a7ccb6) )
 	ROM_LOAD32_BYTE( "msraid_51-3_rd503.ic41",   0x00001, 0x20000, CRC(ae4001e9) SHA1(5f21a042cad1807d2ef5e7f4f2cfd86cadc0503b) )
@@ -544,13 +498,12 @@ ROM_START( raidenm )
 	ROM_LOAD( "msraid_21-1_211_82s129.ic4",      0x0000, 0x0100, CRC(4f8c3e63) SHA1(0aa68fa1de6ca945027366a06752e834bbbc8d09) )
 	ROM_LOAD( "msraid_21-1_p0202_82s129.ic12",   0x0100, 0x0100, CRC(e434128a) SHA1(ef0f6d8daef8b25211095577a182cdf120a272c1) )
 
-	ROM_REGION( 0x1000, "plds", ROMREGION_ERASEFF )
-	ROM_LOAD( "msraid_4-3-1_pc403_pal16r8.ic29",    0x000, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
+	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
+	ROM_LOAD( "msraid_4-3-1_pc403_pal16r8.ic29",    0x000, 0x104, BAD_DUMP CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) ) // not dumped, assumed to be the same as Double Dragon's
 	ROM_LOAD( "msraid_4-3-2_403_pal16r8.ic29",      0x000, 0x104, CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) )
-	ROM_LOAD( "msraid_4-3-3_p0403_pal16r8.ic29",    0x000, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) ) // yes, same as the first one
-	ROM_LOAD( "msraid_51-3_503_gal16v8.ic46",       0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
+	ROM_LOAD( "msraid_4-3-3_p0403_pal16r8.ic29",    0x000, 0x104, BAD_DUMP CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) ) // not dumped, assumed to be the same as Double Dragon's
 	ROM_LOAD( "msraid_6-1_645b_gal16v8a.ic7",       0x000, 0x117, NO_DUMP )
-	ROM_LOAD( "msraid_6-1_686_ga16v8.ic13",         0x000, 0x117, CRC(7ab7c6d2) SHA1(0703455c967838a0b7058035b9682556c27f016d) )
+	ROM_LOAD( "msraid_6-1_686_ga16v8.ic13",         0x000, 0x117, BAD_DUMP CRC(7ab7c6d2) SHA1(0703455c967838a0b7058035b9682556c27f016d) ) // the configuration bits read as blank
 	ROM_LOAD( "msraid_6-1-8086-1_645c_gal16v8.u33", 0x000, 0x117, NO_DUMP )
 	ROM_LOAD( "msraid_6-1-8086-1_645d_gal16v8.u27", 0x000, 0x117, NO_DUMP )
 ROM_END

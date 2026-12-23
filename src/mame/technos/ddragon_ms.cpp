@@ -23,13 +23,15 @@
     RAM at 0x0000-0x0fff, shared with the second CPU, which runs from 0x8000-0xffff. The bank bits are
     kept by the PAL on the sub board, which the program writes at 0x8534.
 
-    The other PROM outputs reach the boards in the cage:
-    0x43  interrupt acknowledge (first CPU, 0x2800-0x2fff), where the original game acknowledged its FIRQ
-    0x61  palette (first CPU, 0x1000-0x17ff)
-    0x65  MOD 51 sprite board RAM (second CPU, 0x4000-0x47ff)
-    0x6d  text layer MOD 4 board: RAM at 0x1800-0x1fff (first CPU), scroll at 0x2000 (second CPU)
-    0x71  background MOD 4 board: RAM at 0x3000-0x37ff, scroll at 0x2800 (second CPU)
-    0x7d  MOD 1 board (both CPUs, 0x3800-0x380f), with the I/O of the original game
+    The other areas reach the interrupt acknowledge and the boards in the cage:
+    0x1000-0x17ff  palette (first CPU)
+    0x1800-0x1fff  text layer MOD 4 board RAM (first CPU)
+    0x2000-0x27ff  text layer scroll registers (second CPU)
+    0x2800-0x2fff  interrupt acknowledge, where the original game acknowledged its FIRQ (first CPU), or
+                   background scroll registers (second CPU)
+    0x3000-0x37ff  background MOD 4 board RAM
+    0x3800-0x3fff  MOD 1 board, with the I/O of the original game
+    0x4000-0x47ff  MOD 51 sprite list (second CPU)
     The second CPU builds the sprite list from the one of the original game and sets the scroll.
 
     TODO:
@@ -65,16 +67,10 @@ public:
 		m_mod4_fg(*this, "mod4_fg"),
 		m_mod4_bg(*this, "mod4_bg"),
 		m_mod21(*this, "mod21"),
-		m_mod51(*this, "mod51"),
-		m_screen(*this, "screen"),
-		m_gfxdecode(*this, "gfxdecode"),
-		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
+		m_mod51(*this, "mod51")
 	{ }
 
 	void ddragonm(machine_config &config) ATTR_COLD;
-
-protected:
-	virtual void machine_start() override ATTR_COLD;
 
 private:
 	required_device<gaelco_ms_mod1_6809_adpcm_device> m_mod1;
@@ -83,17 +79,8 @@ private:
 	required_device<gaelco_ms_mod4_device> m_mod4_bg;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
-	required_device<screen_device> m_screen;
-	required_device<gfxdecode_device> m_gfxdecode;
-	memory_share_creator<u8> m_spriteram;
 
-	u8 m_fg_scroll[4]{};
-	u8 m_bg_scroll[4]{};
-
-	void mod3_install(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch) ATTR_COLD;
-	void install_mod4(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, gaelco_ms_mod4_device &board, u8 *scroll) ATTR_COLD;
-	void vblank_w(int state);
-	void irq_ack_w(u8 data);
+	void mod3_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 
 	TILEMAP_MAPPER_MEMBER(bg_scan);
 	void fg_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
@@ -101,26 +88,6 @@ private:
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 };
-
-
-void ddragon_ms_state::machine_start()
-{
-	save_item(NAME(m_fg_scroll));
-	save_item(NAME(m_bg_scroll));
-}
-
-
-void ddragon_ms_state::vblank_w(int state)
-{
-	// one interrupt for both CPUs, acknowledged by the first one
-	if (state)
-		m_mod3->irq_w(ASSERT_LINE);
-}
-
-void ddragon_ms_state::irq_ack_w(u8 data)
-{
-	m_mod3->irq_w(CLEAR_LINE);
-}
 
 
 TILEMAP_MAPPER_MEMBER(ddragon_ms_state::bg_scan)
@@ -131,9 +98,10 @@ TILEMAP_MAPPER_MEMBER(ddragon_ms_state::bg_scan)
 
 void ddragon_ms_state::fg_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
 {
-	// the original game's entries, the attribute byte first; the characters are in the upper half of the EPROMs
+	// the original game's entries, the attribute byte first; the characters are in the upper half of the EPROMs and
+	// their colours in the upper half of the bank
 	code = 0x800 | (data >> 8) | ((data & 0x07) << 8);
-	color = BIT(data, 5, 3);
+	color = 8 | BIT(data, 5, 3);
 }
 
 void ddragon_ms_state::bg_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
@@ -159,90 +127,33 @@ u32 ddragon_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap,
 {
 	// the program writes the scroll of the original game minus 26 and 1, which the boards add back, and
 	// minus 27 for the text layer, one pixel off the original game
-	m_mod4_bg->set_scrollx(m_bg_scroll[0] | (m_bg_scroll[1] << 8));
-	m_mod4_bg->set_scrolly(m_bg_scroll[2] | (m_bg_scroll[3] << 8));
-	m_mod4_fg->set_scrollx(m_fg_scroll[0] | (m_fg_scroll[1] << 8));
-	m_mod4_fg->set_scrolly(m_fg_scroll[2] | (m_fg_scroll[3] << 8));
-
 	m_mod4_bg->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(bitmap, cliprect);
 	m_mod4_fg->draw(screen, bitmap, cliprect);
 
 	return 0;
 }
 
 
-void ddragon_ms_state::install_mod4(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, gaelco_ms_mod4_device &board, u8 *scroll)
+void ddragon_ms_state::mod3_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	// the RAM with A12 high, the scroll registers with A12 low
-	for (offs_t area = start; area < end; area += 0x800)
+	switch (select)
 	{
-		if (BIT(area, 12))
-		{
-			if (write)
-				view.install_write_handler(area, area + 0x7ff, write8sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram8_w)));
-			else
-				view.install_read_handler(area, area + 0x7ff, read8sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram8_r)));
-		}
-		else if (write)
-		{
-			view.install_write_handler(area, area + 0x003, 0, 0x7fc, 0, write8sm_delegate(*this, NAME([scroll] (offs_t offset, u8 data) { scroll[offset] = data; })));
-		}
-	}
-}
-
-void ddragon_ms_state::mod3_install(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch)
-{
-	// the boards in the cage
-	switch (code)
+	case 0xb: // text layer and background MOD 4 boards: the scroll registers with A12 low and the RAM with A12 high
+	case 0xc:
 	{
-	case 0x43: // interrupt acknowledge, where the original game acknowledged its FIRQ
-		if (write)
-			view.install_write_handler(start, end, write8smo_delegate(*this, FUNC(ddragon_ms_state::irq_ack_w)));
-		break;
-
-	case 0x61: // palette, A10 selects the blue byte
-		for (offs_t area = start; area < end; area += 0x400)
+		gaelco_ms_mod4_device &board = (select == 0xb) ? *m_mod4_fg : *m_mod4_bg;
+		if (BIT(lines, 0))
 		{
-			if (write)
-			{
-				view.install_write_handler(area, area + 0x3ff, BIT(area, 10) ?
-						write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)) :
-						write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
-			}
-			else
-			{
-				view.install_read_handler(area, area + 0x3ff, BIT(area, 10) ?
-						read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)) :
-						read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)));
-			}
+			space.install_readwrite_handler(start, end,
+					read8sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram8_r)), write8sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram8_w)));
 		}
-		break;
-
-	case 0x65: // MOD 51 sprite board
-		if (write)
-			view.install_writeonly(start, end, &m_spriteram[0]);
 		else
-			view.install_rom(start, end, &m_spriteram[0]);
-		break;
-
-	case 0x6d: // text layer MOD 4 board
-		install_mod4(view, start, end, write, *m_mod4_fg, m_fg_scroll);
-		break;
-
-	case 0x71: // background MOD 4 board
-		install_mod4(view, start, end, write, *m_mod4_bg, m_bg_scroll);
-		break;
-
-	case 0x7d: // MOD 1 board, which keeps the I/O of the original game at 0x3800-0x380f
-		for (offs_t area = start; area < end; area += 0x800)
 		{
-			if (write)
-				view.install_write_handler(area, area + 0x00f, 0, 0x7f0, 0, write8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_w)));
-			else
-				view.install_read_handler(area, area + 0x00f, 0, 0x7f0, 0, read8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_r)));
+			space.install_write_handler(start, end, write8sm_delegate(board, FUNC(gaelco_ms_mod4_device::scroll8_w)));
 		}
 		break;
+	}
 	}
 }
 
@@ -299,62 +210,45 @@ static INPUT_PORTS_START( ddragonm )
 INPUT_PORTS_END
 
 
-static const gfx_layout sprite_layout =
-{
-	16, 16,
-	RGN_FRAC(1, 1),
-	4,
-	{ 0, 8, 16, 24 },
-	{ STEP8(0, 1), STEP8(16 * 32, 1) },
-	{ STEP16(0, 32) },
-	16 * 16 * 4
-};
-
-static GFXDECODE_START( gfx_ddragon_ms )
-	GFXDECODE_ENTRY( "sprites", 0, sprite_layout, 0x200, 16 )
-GFXDECODE_END
-
-
 void ddragon_ms_state::ddragonm(machine_config &config)
 {
 	// basic machine hardware
 	GAELCO_MS_MOD3_6809(config, m_mod3, 22.1184_MHz_XTAL);
+	m_mod3->set_board(gaelco_ms_mod3_6809_device::board::MOD3_4);
+	m_mod3->set_palette_board(m_mod21);
+	m_mod3->set_sprite_board(m_mod51);
+	m_mod3->set_sound_board(m_mod1);
 	m_mod3->set_install_callback(FUNC(ddragon_ms_state::mod3_install));
 
 	// the two CPUs share the RAM of the MOD 3 board
 	config.set_perfect_quantum("mod3:cpu0");
 
 	// video hardware
-	SCREEN(config, m_screen);
-	m_screen->set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 8, 248); // MOD 21/1 PROMs 201 and 205
-	m_screen->set_screen_update(FUNC(ddragon_ms_state::screen_update));
-	m_screen->set_palette(m_mod21);
-	m_screen->screen_vblank().set(FUNC(ddragon_ms_state::vblank_w));
-
-	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_ddragon_ms);
+	screen_device &screen(SCREEN(config, "screen"));
+	screen.set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 8, 248); // MOD 21/1 PROMs 201 and 205
+	screen.set_screen_update(FUNC(ddragon_ms_state::screen_update));
+	screen.set_palette(m_mod21);
+	screen.screen_vblank().set(m_mod3, FUNC(gaelco_ms_mod3_6809_device::vblank_w));
 
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
-	m_mod21->set_screen(m_screen);
+	m_mod21->set_screen(screen);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod21);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return m_spriteram[offset]; });
+	m_mod51->set_video_board(m_mod21);
+	m_mod51->set_palette_line(2);
 	m_mod51->set_sprite_callback(FUNC(ddragon_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4_bg);
-	m_mod4_bg->set_timing(m_mod21);
-	m_mod4_bg->set_palette(m_mod21);
-	m_mod4_bg->set_color_base(0x100);
+	m_mod4_bg->set_video_board(m_mod21);
+	m_mod4_bg->set_palette_line(1);
 	m_mod4_bg->set_layout(FUNC(ddragon_ms_state::bg_scan), 32, 32);
 	m_mod4_bg->set_tile_callback(FUNC(ddragon_ms_state::bg_tile_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4_fg);
-	m_mod4_fg->set_timing(m_mod21);
-	m_mod4_fg->set_palette(m_mod21);
-	m_mod4_fg->set_color_base(0x080);
+	m_mod4_fg->set_video_board(m_mod21);
+	m_mod4_fg->set_palette_line(0);
 	m_mod4_fg->set_tile_size(8);
 	m_mod4_fg->set_layout(TILEMAP_SCAN_ROWS, 32, 32);
-	m_mod4_fg->set_transparent_pen(15);
 	m_mod4_fg->set_tile_callback(FUNC(ddragon_ms_state::fg_tile_cb));
 
 	// sound hardware
@@ -396,7 +290,7 @@ ROM_START( ddragonm )
 	ROM_LOAD32_BYTE( "mod_4-3_a_dr4a03_27512.ic15", 0x00001, 0x10000, CRC(a670d088) SHA1(27e7b49645753dd039f104c3e0a7e6513a98710d) )
 	ROM_LOAD32_BYTE( "mod_4-3_a_dr4a04_27512.ic14", 0x00000, 0x10000, CRC(736eff0f) SHA1(ae2ec2d5c8ab1db579a08256d874426dc5d889c6) )
 
-	ROM_REGION( 0x80000, "sprites", ROMREGION_INVERT ) // on MOD 51 board
+	ROM_REGION( 0x80000, "mod51", ROMREGION_INVERT ) // on MOD 51 board
 	ROM_LOAD32_BYTE( "mod_51_sub_dr501_27512.bin",  0x00003, 0x10000, CRC(bfa4da27) SHA1(68a649aec43e18dc79b4690c1dff2e2a6fc0065a) )
 	ROM_LOAD32_BYTE( "mod_51_sub_dr502_27512.bin",  0x00002, 0x10000, CRC(a73bc8f5) SHA1(286cd04dfc8b6bfc26faf8ec246ffe9e7bfe87a4) )
 	ROM_LOAD32_BYTE( "mod_51_sub_dr503_27512.bin",  0x00001, 0x10000, CRC(4b10defd) SHA1(fb43eba7c8a7f77f0fdd6253d51b40b0e64598f5) )
@@ -410,8 +304,7 @@ ROM_START( ddragonm )
 	ROM_LOAD( "mod_21-1_p0201_82s129.ic4",    0x000, 0x100, CRC(2697da58) SHA1(e62516b886ff6e204b718e5f0c6ce2712e4b7fc5) )
 	ROM_LOAD( "mod_21-1_p0205_82s129.ic12",   0x100, 0x100, CRC(204a7aee) SHA1(322164134aa65c37a9389024f921364a81d13e88) )
 
-	ROM_REGION( 0x200, "plds", ROMREGION_ERASEFF )
-	ROM_LOAD( "mod_51_p0503-pal16r6a.ic46",    0x000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
+	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_4-3_403_gal16v8.ic29",      0x000, 0x117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
 	ROM_LOAD( "mod_4-3_a_p0403_pal16r8a.ic29", 0x000, 0x104, CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) )
 ROM_END

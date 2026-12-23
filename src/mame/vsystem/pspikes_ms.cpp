@@ -17,8 +17,12 @@
     MODULAR SYSTEM 2 MOD 5/1 - Red sprite ROM board, 16 sprite ROMs populated (maximum 24 ROMs)
     MOD 51/1 - Sprite board, has logic, a PROM, and 4 empty ROM sockets. Sprite ROMs are actually on the below board.
 
+    The sound program has its own music and samples, and ignores the commands of the eight samples that
+    don't fit in its EPROM.
+
     TODO:
-    - sound
+    - MOD 1 YM2203 clock and MSM5205 rate: with other music and samples, the original game doesn't tell
+      them
     - positions: the fitted ones of the MOD 4 and MOD 51 boards (see those devices) put the layer 2
       pixels right and the sprites a pixel right and 2 lines down; the corrections keep the alignment of
       the original game, as the program converts it, and hide the sprites the program parks at Y 0xf8.
@@ -54,15 +58,14 @@ public:
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
 		m_mod6(*this, "mod6"),
-		m_gfxdecode(*this, "gfxdecode"),
-		m_scrollram(*this, "scrollram", 0x1000, ENDIANNESS_BIG),
-		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
+		m_scrollram(*this, "scrollram", 0x1000, ENDIANNESS_BIG)
 	{ }
 
 	void pspikesm(machine_config &config) ATTR_COLD;
 
 protected:
 	virtual void machine_start() override ATTR_COLD;
+	virtual void video_start() override ATTR_COLD;
 
 private:
 	required_device<cpu_device> m_maincpu;
@@ -71,17 +74,13 @@ private:
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
-	required_device<gfxdecode_device> m_gfxdecode;
 
 	memory_share_creator<u16> m_scrollram;
-	memory_share_creator<u16> m_spriteram;
 
 	uint8_t m_gfxbank = 0;
-	u8 m_scrolly = 0;
 
 	void tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	void gfxbank_scrolly_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
@@ -98,14 +97,14 @@ void pspikes_ms_state::tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
 
 void pspikes_ms_state::gfxbank_scrolly_w(offs_t offset, u16 data, u16 mem_mask)
 {
-	// the tile bank in the upper byte, the Y scroll in the lower one
+	// the tile bank in the upper byte, the Y scroll, to which the program writes -9, in the lower one
 	if (ACCESSING_BITS_8_15 && ((data >> 8) != m_gfxbank))
 	{
 		m_gfxbank = data >> 8;
 		m_mod4->mark_all_dirty();
 	}
 	if (ACCESSING_BITS_0_7)
-		m_scrolly = data & 0xff;
+		m_mod4->set_scrolly(data & 0xff);
 }
 
 void pspikes_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
@@ -120,15 +119,12 @@ void pspikes_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, boo
 
 uint32_t pspikes_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	// an X scroll value for each line, and a Y scroll, to which the program writes -9
-	m_mod4->set_scroll_rows(256);
+	// an X scroll value for each line
 	for (int i = 0; i < 256; i++)
 		m_mod4->set_scrollx(i, m_scrollram[i]);
-	m_mod4->set_scrolly(m_scrolly);
 
-	m_mod4->draw(screen, bitmap, cliprect);
-
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	m_mod4->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
+	m_mod51->draw(bitmap, cliprect);
 
 	return 0;
 }
@@ -137,7 +133,11 @@ uint32_t pspikes_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bi
 void pspikes_ms_state::machine_start()
 {
 	save_item(NAME(m_gfxbank));
-	save_item(NAME(m_scrolly));
+}
+
+void pspikes_ms_state::video_start()
+{
+	m_mod4->set_scroll_rows(256);
 }
 
 
@@ -145,17 +145,6 @@ void pspikes_ms_state::mod6_install(address_space_installer &space, offs_t start
 {
 	switch (select)
 	{
-	case 0x8: // MOD 21/1 palette
-		space.install_readwrite_handler(start, start + 0x3ff,
-				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
-		space.install_readwrite_handler(start + 0x400, start + 0x7ff,
-				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
-		break;
-
-	case 0x9: // MOD 51 sprite list
-		space.install_ram(start, start + 0x7ff, m_spriteram.target());
-		break;
-
 	case 0xb: // MOD 4 board
 		space.install_readwrite_handler(start, end,
 				read16sm_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::vram_r)), write16s_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::vram_w)));
@@ -164,11 +153,6 @@ void pspikes_ms_state::mod6_install(address_space_installer &space, offs_t start
 	case 0xc: // line scroll RAM, tile bank and Y scroll
 		space.install_ram(start, start + 0xfff, m_scrollram.target());
 		space.install_write_handler(start + 0x200, start + 0x201, write16s_delegate(*this, FUNC(pspikes_ms_state::gfxbank_scrolly_w)));
-		break;
-
-	case 0xf: // MOD 1, A1-A3
-		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
-				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
 		break;
 	}
 }
@@ -219,33 +203,18 @@ static INPUT_PORTS_START( pspikesm )
 INPUT_PORTS_END
 
 
-static const gfx_layout sprites_16x16x4_layout =
-{
-	16,16,
-	RGN_FRAC(1,1),
-	4,
-	{ 0,8,16,24 },
-	{ 0,1,2,3,4,5,6,7, 512,513,514,515,516,517,518,519 },
-	{ STEP16(0,32) },
-	16 * 16 * 4
-};
-
-
-static GFXDECODE_START( gfx_pspikes_ms )
-	GFXDECODE_ENTRY( "sprites", 0, sprites_16x16x4_layout, 0, 16 ) // ok
-GFXDECODE_END
-
-
 void pspikes_ms_state::pspikesm(machine_config &config)
 {
 	// basic machine hardware
 	M68000(config, m_maincpu, 20_MHz_XTAL / 2); // divisor unknown
-	m_maincpu->set_vblank_int("screen", FUNC(pspikes_ms_state::irq1_line_assert));
 
 	GAELCO_MS_MOD61_DECODER(config, m_mod6);
 	m_mod6->set_space(m_maincpu, AS_PROGRAM);
 	m_mod6->set_rom("maincpu");
 	m_mod6->set_eproms(5, 0x00000, 0x40000);
+	m_mod6->set_palette_board(m_mod21);
+	m_mod6->set_sprite_board(m_mod51);
+	m_mod6->set_sound_board(m_mod1);
 	m_mod6->set_install_callback(FUNC(pspikes_ms_state::mod6_install));
 	m_mod6->irq_ack().set_inputline(m_maincpu, 1, CLEAR_LINE);
 
@@ -253,25 +222,23 @@ void pspikes_ms_state::pspikesm(machine_config &config)
 	screen_device &screen(SCREEN(config, "screen"));
 	screen.set_raw(28_MHz_XTAL / 4, 450, 4, 360, 266, 0, 240); // MOD 21/1 PROMs 204 and 209
 	screen.set_screen_update(FUNC(pspikes_ms_state::screen_update));
+	screen.screen_vblank().set_inputline(m_maincpu, 1, ASSERT_LINE);
 	screen.set_palette(m_mod21);
-
-	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_pspikes_ms);
 
 	GAELCO_MS_MOD21(config, m_mod21, 28_MHz_XTAL);
 	m_mod21->set_screen(screen);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod21);
+	m_mod51->set_video_board(m_mod21);
+	m_mod51->set_palette_line(0);
 	m_mod51->set_position_correction(-1, -2); // see the TODO
 	m_mod51->set_list(256, 0x400, true);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(pspikes_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4);
-	m_mod4->set_timing(m_mod21);
+	m_mod4->set_video_board(m_mod21);
+	m_mod4->set_palette_line(2);
 	m_mod4->set_scroll_correction(2, 0); // see the TODO
-	m_mod4->set_palette(m_mod21);
-	m_mod4->set_color_base(0x200);
 	m_mod4->set_tile_size(8);
 	m_mod4->set_layout(TILEMAP_SCAN_ROWS, 64, 32);
 	m_mod4->set_tile_callback(FUNC(pspikes_ms_state::tile_cb));
@@ -308,7 +275,7 @@ ROM_START( pspikesm )
 	ROM_LOAD32_BYTE( "mod_4-3_ps_403.ic15", 0x00001, 0x20000, CRC(bfdc60f4) SHA1(2b1893fac2651ac82f5a05b8f891b20c928ced7e) )
 	ROM_LOAD32_BYTE( "mod_4-3_ps_404.ic14", 0x00000, 0x20000, CRC(ea1c05a7) SHA1(adfdfeac80df287ffa6f469dc38ea94698817cf4) )
 
-	ROM_REGION( 0x100000, "sprites", ROMREGION_INVERT ) // on MODULAR SYSTEM 2 MOD 5/1 board
+	ROM_REGION( 0x100000, "mod51", ROMREGION_INVERT ) // on MODULAR SYSTEM 2 MOD 5/1 board
 	ROM_LOAD32_BYTE( "mod_5-1_ps_503.ic3",  0x00003, 0x10000, CRC(2200c459) SHA1(4d0c4eafc6f1d66675358b100805fe1a5d05562a) )
 	ROM_LOAD32_BYTE( "mod_5-1_ps_512.ic12", 0x00002, 0x10000, CRC(e4006f38) SHA1(dda067531b112e38bc6af351123f30eddb5f13d3) )
 	ROM_LOAD32_BYTE( "mod_5-1_ps_518.ic18", 0x00001, 0x10000, CRC(b02134af) SHA1(0fffdab8f93079babe36cc84c93aeb94c8b09dfb) )
@@ -330,10 +297,9 @@ ROM_START( pspikesm )
 	ROM_LOAD( "mod_21-1_p0204_82s129.ic4",  0x00000, 0x00100, CRC(74470450) SHA1(40b0e0991090733f8190ad7efcb500bd109c2a7e) )
 	ROM_LOAD( "mod_21-1_209_82s129.ic12",   0x00100, 0x00100, CRC(204a7aee) SHA1(322164134aa65c37a9389024f921364a81d13e88) ) // same contents as 205, Legend of Hero Tonma's 209 differs
 
-	ROM_REGION( 0x1000, "plds", ROMREGION_ERASEFF )
+	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "mod_6-1_606_gal16v8.ic13",   0x00000, 0x00117, CRC(6fc7e412) SHA1(b9512d597bb9cec765b8caf26a51e7e4ed5d07b3) )
-	ROM_LOAD( "mod_4-3_p0403_pal16r8.ic29", 0x00000, 0x00104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
-	ROM_LOAD( "mod_51-1_503_gal16v8.ic46",  0x00000, 0x00117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
+	ROM_LOAD( "mod_4-3_p0403_pal16r8.ic29", 0x00000, 0x00104, BAD_DUMP CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) ) // not dumped, assumed to be the same as Double Dragon's
 	ROM_LOAD( "mod_5-1_5149_gal16v8.ic9",   0x00000, 0x00117, CRC(86f8b803) SHA1(8dc5117344c95a81ec6f856e5063f521dc428f19) )
 	ROM_LOAD( "mod_5-1_5249_gal16v8.ic8",   0x00000, 0x00117, CRC(fff0d91b) SHA1(e8e60087af4f4c1c53a63956c5ff8af917b1a293) )
 ROM_END

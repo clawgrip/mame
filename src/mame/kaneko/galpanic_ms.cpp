@@ -39,7 +39,6 @@
 
 #include "cpu/m68000/m68000.h"
 
-#include "emupal.h"
 #include "screen.h"
 #include "speaker.h"
 
@@ -57,17 +56,10 @@ public:
 		m_mod51(*this, "mod51"),
 		m_mod6(*this, "mod6"),
 		m_moda(*this, "moda"),
-		m_palette(*this, "palette"),
-		m_screen(*this, "screen"),
-		m_paletteram(*this, "palette", 0x1000, ENDIANNESS_BIG),
-		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG),
-		m_fg_ind8_pixram(*this, "fg_ind8ram", 0x20000, ENDIANNESS_BIG),
-		m_bg_rgb555_pixram(*this, "bg_rgb555ram", 0x20000, ENDIANNESS_BIG),
-		m_scrollram(*this, "scrollram", 0x800, ENDIANNESS_BIG),
-		m_gfxdecode(*this, "gfxdecode")
+		m_scrollram(*this, "scrollram", 0x800, ENDIANNESS_BIG)
 	{ }
 
-	void newquiz(machine_config &config);
+	void newquiz(machine_config &config) ATTR_COLD;
 
 private:
 	required_device<cpu_device> m_maincpu;
@@ -76,23 +68,11 @@ private:
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<gaelco_ms_moda_device> m_moda;
-	required_device<palette_device> m_palette;
-	required_device<screen_device> m_screen;
 
-	memory_share_creator<u16> m_paletteram;
-	memory_share_creator<u16> m_spriteram;
-	memory_share_creator<u16> m_fg_ind8_pixram;
-	memory_share_creator<u16> m_bg_rgb555_pixram;
 	memory_share_creator<u16> m_scrollram;
-	required_device<gfxdecode_device> m_gfxdecode;
 
-	virtual void machine_start() override ATTR_COLD;
-	void galspanic_ms_palette(palette_device &palette) const;
-
-	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 
-	uint32_t screen_update_backgrounds(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void newquiz_map(address_map &map) ATTR_COLD;
@@ -114,54 +94,14 @@ void galspanic_ms_state::newquiz_map(address_map &map)
 
 void galspanic_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	switch (select)
+	if (select == 0xb) // MOD 4 board
 	{
-	case 0x8: // palette
-		space.install_rom(start, start + 0xfff, m_paletteram.target());
-		space.install_write_handler(start, start + 0xfff, write16s_delegate(*m_palette, FUNC(palette_device::write16)));
-		break;
-
-	case 0x9: // MOD 51 sprite list
-		space.install_ram(start, start + 0x7ff, m_spriteram.target());
-		break;
-
-	case 0xa: // COMP MOD-A frame buffers, the decoder gives them A12 and A13
-	case 0xc:
-		space.install_ram(start, end, &m_fg_ind8_pixram[((BIT(select, 2) << 16) | (start & 0xcfff) | (lines << 12)) >> 1]);
-		break;
-
-	case 0xd:
-	case 0xe:
-		space.install_ram(start, end, &m_bg_rgb555_pixram[((BIT(select, 1) << 16) | (start & 0xcfff) | (lines << 12)) >> 1]);
-		break;
-
-	case 0xb: // MOD 4 board
 		space.install_readwrite_handler(start, start + 0x7ff,
 				read16sm_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::vram_r)), write16s_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::vram_w)));
 		space.install_ram(start + 0x800, start + 0xfff, m_scrollram.target());
-		break;
-
-	case 0xf: // MOD 1, A1-A3
-		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
-				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
-		break;
 	}
 }
 
-
-void galspanic_ms_state::machine_start()
-{
-}
-
-
-void galspanic_ms_state::galspanic_ms_palette(palette_device &palette) const
-{
-	// first 2048 colors are dynamic
-
-	// initialize 555 RGB lookup
-	for (int i = 0; i < 32768; i++)
-		palette.set_pen_color(2048 + i, pal5bit(i >> 5), pal5bit(i >> 10), pal5bit(i >> 0));
-}
 
 void galspanic_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
 {
@@ -171,56 +111,18 @@ void galspanic_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, b
 	x8 = BIT(color, 7);
 }
 
-uint32_t galspanic_ms_state::screen_update_backgrounds(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
-{
-	int count;
-
-	count = 0;
-	for (int y = 0; y < 256; y++)
-	{
-		uint16_t *const dest = &bitmap.pix(y);
-		for (int x = 0; x < 256; x++)
-		{
-			uint16_t dat = (m_bg_rgb555_pixram[count] & 0xfffe)>>1;
-			dat += 2048;
-			dest[(x-1)&0xff] = dat;
-			count++;
-		}
-	}
-
-	count = 0;
-	for (int y = 0; y < 256; y++)
-	{
-		uint16_t *const dest = &bitmap.pix(y);
-		for (int x = 0; x < 256; x++)
-		{
-			uint16_t const dat = m_fg_ind8_pixram[count] & 0x7ff;
-			if (!(m_paletteram[dat] & 0x0001))
-				dest[x] = dat;
-
-			count++;
-		}
-	}
-
-	screen.priority().fill(0, cliprect);
-
-	return 0;
-}
-
 uint32_t galspanic_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	screen_update_backgrounds(screen, bitmap, cliprect);
+	m_moda->draw(bitmap, cliprect);
 
 	m_mod4->set_scrollx(m_scrollram[0x400 / 2]);
 	m_mod4->set_scrolly(-m_scrollram[0x402 / 2]);
 
 	m_mod4->draw(screen, bitmap, cliprect);
-
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(bitmap, cliprect);
 
 	return 0;
 }
-
 
 
 static INPUT_PORTS_START( newquiz ) // the program reads the DIP switches like galsnew
@@ -264,30 +166,11 @@ static INPUT_PORTS_START( newquiz ) // the program reads the DIP switches like g
 INPUT_PORTS_END
 
 
-static const gfx_layout tiles16x16x4_layout =
-{
-	16,16,
-	RGN_FRAC(1,1),
-	4,
-	{ 0,8,16,24 },
-	{ 0,1,2,3,4,5,6,7, 512,513,514,515,516,517,518,519 },
-	{ STEP16(0,32) },
-	16 * 16 * 4
-};
-
-static GFXDECODE_START( gfx_galspanic_ms )
-	GFXDECODE_ENTRY( "kan_spr", 0, tiles16x16x4_layout, 0x100, 16 )
-GFXDECODE_END
-
-
-
-
 void galspanic_ms_state::newquiz(machine_config &config)
 {
 	/* basic machine hardware */
 	M68000(config, m_maincpu, 12_MHz_XTAL);
 	m_maincpu->set_addrmap(AS_PROGRAM, &galspanic_ms_state::newquiz_map);
-	m_maincpu->set_vblank_int("screen", FUNC(galspanic_ms_state::irq6_line_assert)); // changed from original
 
 	GAELCO_MS_MOD61_DECODER(config, m_mod6);
 	m_mod6->set_space(m_maincpu, AS_PROGRAM);
@@ -295,35 +178,34 @@ void galspanic_ms_state::newquiz(machine_config &config)
 	m_mod6->set_eproms(5, 0x000000, 0x100000);
 	m_mod6->set_eproms(6, 0x100000, 0x080000);
 	m_mod6->set_eproms(4, 0x180000, 0x080000);
+	m_mod6->set_palette_board(m_moda);
+	m_mod6->set_sprite_board(m_mod51);
+	m_mod6->set_tile_board(m_moda);
+	m_mod6->set_sound_board(m_mod1);
 	m_mod6->set_install_callback(FUNC(galspanic_ms_state::mod6_install));
 	m_mod6->irq_ack().set_inputline(m_maincpu, 6, CLEAR_LINE);
 
 	// video hardware
-	SCREEN(config, m_screen);
-	m_screen->set_raw(24_MHz_XTAL / 4, 385, 0, 256, 264, 0, 240);
-	m_screen->set_screen_update(FUNC(galspanic_ms_state::screen_update));
-	m_screen->set_palette(m_palette);
-
-	PALETTE(config, m_palette, FUNC(galspanic_ms_state::galspanic_ms_palette)).set_format(palette_device::GRBx_555, 2048 + 32768);
-
-	GFXDECODE(config, m_gfxdecode, "palette", gfx_galspanic_ms);
+	screen_device &screen(SCREEN(config, "screen"));
+	screen.set_raw(24_MHz_XTAL / 4, 385, 0, 256, 264, 0, 240);
+	screen.set_screen_update(FUNC(galspanic_ms_state::screen_update));
+	screen.screen_vblank().set_inputline(m_maincpu, 6, ASSERT_LINE); // the original game takes levels 3 and 5
+	screen.set_palette(m_moda);
 
 	GAELCO_MS_MODA(config, m_moda, 24_MHz_XTAL);
-	m_moda->set_screen(m_screen);
+	m_moda->set_screen(screen);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_moda);
+	m_mod51->set_video_board(m_moda);
+	m_mod51->set_palette_line(1);
 	m_mod51->set_list(256, 0x400, true);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(galspanic_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4);
-	m_mod4->set_timing(m_moda);
+	m_mod4->set_video_board(m_moda);
+	m_mod4->set_palette_line(0);
 	m_mod4->set_scroll_correction(-4, 47); // see the TODO
-	m_mod4->set_palette(m_palette);
-	m_mod4->set_color_base(0x400);
 	m_mod4->set_layout(TILEMAP_SCAN_ROWS, 32, 16, 2);
-	m_mod4->set_transparent_pen(15);
 
 	// sound hardware
 	SPEAKER(config, "mono").front_center();
@@ -359,7 +241,7 @@ ROM_START( galpanicm )
 	ROM_REGION( 0x20, "mod1:prom", 0 )
 	ROM_LOAD( "snd_p0115_74s288.ic20", 0x00, 0x20, CRC(50bba48d) SHA1(0d677a67d3c3faca49ea3fe372d2df6802daefb0) )
 
-	ROM_REGION( 0x200000, "kan_spr", ROMREGION_ERASEFF | ROMREGION_INVERT ) // sprites (seems to be the same as Gals Panic but alt ROM arrangement / decoding)
+	ROM_REGION( 0x200000, "mod51", ROMREGION_ERASEFF | ROMREGION_INVERT ) // sprites (seems to be the same as Gals Panic but alt ROM arrangement / decoding)
 	ROM_LOAD32_BYTE( "5_gp_501.ic1",         0x000003, 0x010000, CRC(55ce19e8) SHA1(6aee3a43c731f017427b9316a6d2a536d7d44d35) ) // all TMS27C512
 	ROM_LOAD32_BYTE( "5_gp_510.ic10",        0x000002, 0x010000, CRC(95cfabc0) SHA1(36708945b4a7c153e67c5f8d8a8a71e7b6cb0ca3) )
 	ROM_LOAD32_BYTE( "5_gp_516.ic16",        0x000001, 0x010000, CRC(93c82aa3) SHA1(70d9beda4e2a93f89d2f0589c9fdbdb2ba4c7d7a) )
@@ -396,16 +278,17 @@ ROM_START( galpanicm )
 	ROM_LOAD32_BYTE( "4_gp_403.ic15",        0x000001, 0x010000, CRC(35d2bce4) SHA1(050e7adad47ea10a59761e59d8d4aee11960b0db) ) // MC27C512AQ
 	ROM_LOAD32_BYTE( "4_gp_404.ic14",        0x000000, 0x010000, CRC(ea8eda3a) SHA1(dc2535d77788935322d1fb20097c1918b659d2b9) ) // MC27C512AQ
 
-	ROM_REGION( 0x157, "moda", 0 ) // on COMP MOD-A board, video timing
+	ROM_REGION( 0x157, "moda:timing", 0 ) // on COMP MOD-A board
 	ROM_LOAD( "a_a-247_gal20v8-20hb1.ic8",  0x000, 0x157, CRC(ace1b4e0) SHA1(511fa1fa8f44ad463fba4ece2beb9c35a336b7db) )
 
-	ROM_REGION( 0x117, "gal", 0 )
+	ROM_REGION( 0x117, "moda:encoder", 0 )
 	ROM_LOAD( "a_a-147_gal16v8-20hb1.ic47", 0x000, 0x117, CRC(39102e72) SHA1(227e25df1555c226e5ae8fc7bcb0f2e2996e24cb) )
+
+	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
 	ROM_LOAD( "a_a-347_gal16v8-25lp.ic50",  0x000, 0x117, CRC(f377f5c7) SHA1(0ae69fe49735fb45245892d40a0bc97b5d387021) )
 	ROM_LOAD( "4_403_gal16v8-20hb1.ic29",   0x000, 0x117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
 	ROM_LOAD( "5_5147_gal16v8-25hb1.ic9",   0x000, 0x117, CRC(702d486a) SHA1(d1b262404f24312c7baa4ba3f030a3cc95fb31b0) )
 	ROM_LOAD( "5_5247_gal16v8-25hb1.ic8",   0x000, 0x117, CRC(493272fb) SHA1(e02efe240e0820842088b5e23f785672e896aa6b) )
-	ROM_LOAD( "51_503_gal16v8-20hb1.ic46",  0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
 	ROM_LOAD( "a_a-447_gal16v8-25lnc.ic51", 0x000, 0x117, NO_DUMP )
 	ROM_LOAD( "cpu_606_gal16v8.ic13",       0x000, 0x117, CRC(6fc7e412) SHA1(b9512d597bb9cec765b8caf26a51e7e4ed5d07b3) )
 ROM_END

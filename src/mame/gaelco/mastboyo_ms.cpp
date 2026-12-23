@@ -8,11 +8,11 @@
   This is Gaelco's first game. Master Boy was originally developed for Modular System, so this was
   the very first Master Boy.
 
-  The exact hardware setup is unknown. At least four Modular System PCBs for Master Boy:
+  The exact hardware setup is unknown. The EPROM labels, numbered as in the other Modular System games,
+  give these boards, and another one has to hold the palette and generate the video timing:
     - MOD 1: Sound board (Z80, 2 x YM2203 according to the program).
-    - MOD 3: CPU board (Z80).
+    - MOD 3: CPU board (Z80), with the program and the questions in its three EPROM sockets.
     - MOD 4: Tilemap board.
-    - MOD ?: ROM board for questions.
 
   The program is similar to the single board version (mastboyo.cpp):
     - The sound CPU runs the same sound driver and music, using only the SSG part of the first
@@ -23,10 +23,9 @@
     - The MOD 4 scroll registers (0x5800-0x5803) are only written at boot, with fixed values that
       align the picture.
 
-  The MOD 3 address decoder (P0314) only takes two bank bits, so the four question banks repeat.
-  The program drops the repeated question blocks at boot. Its outputs select the program EPROM at
-  0x0000-0x3fff and the question EPROMs at 0x8000-0xffff, and give one code to each 2 KB area of
-  0x4000-0x7fff, where the boards tell their registers apart with A12, A11 and A10.
+  The address decoder PROM found on the MOD 3 board (P0314) holds the map of another game, so the map
+  here is the one the program uses. At boot it looks for questions in 16 banks of 32 KB and drops the
+  repeated blocks, the two EPROMs hold four banks.
 
   TODO:
   - clocks, screen timing and sound interrupt source
@@ -56,14 +55,11 @@ public:
 		driver_device(mconfig, type, tag),
 		m_maincpu(*this, "maincpu"),
 		m_mod1(*this, "mod1"),
-		m_mod3(*this, "mod3"),
 		m_mod4(*this, "mod4"),
 		m_palette(*this, "palette"),
 		m_program(*this, "maincpu"),
 		m_questions(*this, "questions"),
-		m_ram(*this, "nvram", 0x800, ENDIANNESS_LITTLE),
-		m_paletteram(*this, "palette", 0x100, ENDIANNESS_LITTLE),
-		m_paletteram_ext(*this, "palette_ext", 0x100, ENDIANNESS_LITTLE)
+		m_bank(*this, "bank")
 	{ }
 
 	void mastboyo_ms(machine_config &config) ATTR_COLD;
@@ -71,25 +67,30 @@ public:
 
 	void init_mastboyom() ATTR_COLD;
 
+protected:
+	virtual void machine_start() override ATTR_COLD;
+
 private:
 	required_device<cpu_device> m_maincpu;
 	required_device<gaelco_ms_mod1_device> m_mod1;
-	required_device<gaelco_ms_mod3_decoder_device> m_mod3;
 	required_device<gaelco_ms_mod4_device> m_mod4;
 	required_device<palette_device> m_palette;
 	required_region_ptr<u8> m_program;
 	required_region_ptr<u8> m_questions;
-	memory_share_creator<u8> m_ram;
-	memory_share_creator<u8> m_paletteram;
-	memory_share_creator<u8> m_paletteram_ext;
+	required_memory_bank m_bank;
 
 	void main_program_map(address_map &map) ATTR_COLD;
 
-	void mod3_install(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch) ATTR_COLD;
 	uint8_t irq_ack_r();
 	void tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 };
+
+
+void mastboyo_ms_state::machine_start()
+{
+	m_bank->configure_entries(0, 4, &m_questions[0], 0x8000);
+}
 
 
 void mastboyo_ms_state::tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
@@ -101,90 +102,11 @@ void mastboyo_ms_state::tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
 
 uint32_t mastboyo_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	m_mod4->draw(screen, bitmap, cliprect);
+	m_mod4->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
 
 	return 0;
 }
 
-
-void mastboyo_ms_state::mod3_install(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch)
-{
-	if (BIT(code, 7))
-	{
-		// EPROM sockets: 6 program, 3 and 5 questions; bits 2-3 drive EPROM A14 and A15
-		u8 *base = nullptr;
-		switch (BIT(code, 4, 3))
-		{
-		case 3: base = &m_questions[0x00000]; break;
-		case 5: base = &m_questions[0x10000]; break;
-		case 6: base = &m_program[0]; break;
-		}
-		if (base && !write)
-			view.install_rom(start, end, &base[(BIT(code, 2, 2) << 14) | (start & 0x3fff)]);
-		return;
-	}
-
-	for (offs_t block = start; block < end; block += 0x400)
-	{
-		offs_t const last = block + 0x3ff;
-		bool const a10 = BIT(block, 10);
-		switch (code)
-		{
-		case 0x6d: // RAM, and the MOD 4 board at A12 for writes
-			if (!BIT(block, 12))
-			{
-				if (write)
-					view.install_writeonly(block, last, &m_ram[block & 0x400]);
-				else
-					view.install_rom(block, last, &m_ram[block & 0x400]);
-			}
-			else if (write)
-			{
-				view.install_write_handler(block, last, a10 ?
-						write8sm_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::attr_w)) :
-						write8sm_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::code_w)));
-			}
-			break;
-
-		case 0x71: // writes: bank latch, MOD 1 board at A10; reads: MOD 4 board
-			if (write)
-			{
-				if (a10)
-					view.install_write_handler(block, block + 0x00f, 0, 0x3f0, 0, write8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_w)));
-				else
-					view.install_write_handler(block, last, write8smo_delegate(*m_mod3, FUNC(gaelco_ms_mod3_decoder_device::latch_w)));
-			}
-			else if (!BIT(block, 11))
-			{
-				view.install_read_handler(block, last, a10 ?
-						read8sm_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::attr_r)) :
-						read8sm_delegate(*m_mod4, FUNC(gaelco_ms_mod4_device::code_r)));
-			}
-			break;
-
-		case 0x61: // reads: MOD 1 board at A10, palette at A11
-			if (BIT(block, 11))
-				view.install_rom(block, block + 0x0ff, 0x300, a10 ? &m_paletteram_ext[0] : &m_paletteram[0]);
-			else if (a10)
-				view.install_read_handler(block, block + 0x00f, 0, 0x3f0, 0, read8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_r)));
-			break;
-
-		case 0x65: // MOD 4 board scroll registers, written once with fixed values
-			break;
-
-		case 0x42: // palette writes
-			view.install_write_handler(block, block + 0x0ff, 0, 0x300, 0, a10 ?
-					write8sm_delegate(*m_palette, FUNC(palette_device::write8_ext)) :
-					write8sm_delegate(*m_palette, FUNC(palette_device::write8)));
-			break;
-
-		case 0x7d: // interrupt acknowledge
-			if (!write)
-				view.install_read_handler(block, last, read8smo_delegate(*this, FUNC(mastboyo_ms_state::irq_ack_r)));
-			break;
-		}
-	}
-}
 
 uint8_t mastboyo_ms_state::irq_ack_r()
 {
@@ -197,7 +119,16 @@ uint8_t mastboyo_ms_state::irq_ack_r()
 
 void mastboyo_ms_state::main_program_map(address_map &map)
 {
-	map(0x0000, 0xffff).m(m_mod3, FUNC(gaelco_ms_mod3_decoder_device::map));
+	map(0x0000, 0x3fff).rom();
+	map(0x4000, 0x47ff).ram().share("nvram");
+	map(0x5000, 0x57ff).rw(m_mod4, FUNC(gaelco_ms_mod4_device::vram8_r), FUNC(gaelco_ms_mod4_device::vram8_w));
+	map(0x5800, 0x5803).nopw(); // MOD 4 board scroll registers
+	map(0x6000, 0x6000).lw8(NAME([this] (u8 data) { m_bank->set_entry(data & 0x03); }));
+	map(0x6400, 0x640f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host_r), FUNC(gaelco_ms_mod1_device_base::host_w));
+	map(0x6800, 0x68ff).ram().w(m_palette, FUNC(palette_device::write8)).share("palette");
+	map(0x6c00, 0x6cff).ram().w(m_palette, FUNC(palette_device::write8_ext)).share("palette_ext");
+	map(0x7000, 0x7000).r(FUNC(mastboyo_ms_state::irq_ack_r));
+	map(0x8000, 0xffff).bankr(m_bank);
 }
 
 
@@ -245,13 +176,6 @@ void mastboyo_ms_state::mastboyo_ms(machine_config &config)
 	// basic machine hardware
 	Z80(config, m_maincpu, 20_MHz_XTAL / 6); // Unknown clock and divisor
 	m_maincpu->set_addrmap(AS_PROGRAM, &mastboyo_ms_state::main_program_map);
-	m_maincpu->set_vblank_int("screen", FUNC(mastboyo_ms_state::irq0_line_assert));
-
-	using decoder = gaelco_ms_mod3_decoder_device;
-	GAELCO_MS_MOD3_DECODER(config, m_mod3);
-	m_mod3->set_lines({ decoder::addr(11), decoder::addr(12), decoder::addr(13), decoder::addr(14), decoder::not_addr(15), decoder::HIGH, decoder::WRITE, decoder::latch_bit(0), decoder::latch_bit(1) });
-	m_mod3->set_latch_mask(0x03);
-	m_mod3->set_install_callback(FUNC(mastboyo_ms_state::mod3_install));
 
 	NVRAM(config, "nvram", nvram_device::DEFAULT_ALL_0);
 
@@ -262,6 +186,7 @@ void mastboyo_ms_state::mastboyo_ms(machine_config &config)
 	screen.set_size(256, 256);
 	screen.set_visarea(0, 256-1, 2*8, 256-2*8-1);
 	screen.set_screen_update(FUNC(mastboyo_ms_state::screen_update));
+	screen.screen_vblank().set_inputline(m_maincpu, 0, ASSERT_LINE);
 	screen.set_palette(m_palette);
 
 	PALETTE(config, m_palette).set_format(palette_device::xBGR_333_nibble, 0x100);
@@ -269,6 +194,7 @@ void mastboyo_ms_state::mastboyo_ms(machine_config &config)
 	GAELCO_MS_MOD4(config, m_mod4);
 	m_mod4->set_palette(m_palette);
 	m_mod4->set_tile_size(8);
+	m_mod4->set_byte_line(10);
 	m_mod4->set_tile_callback(FUNC(mastboyo_ms_state::tile_cb));
 
 	// sound hardware
@@ -306,17 +232,7 @@ ROM_START( mastboyom )
 	ROM_LOAD( "ma_0101_n_27c256.bin", 0x0000, 0x8000, CRC(7c1ae820) SHA1(2922b9094289daa2830acb6aab3b72941eab02b8) ) // 1xxxxxxxxxxxxxx = 0xFF
 
 	ROM_REGION( 0x20, "mod1:prom", 0 )
-	ROM_LOAD( "82s123.ic20", 0x00, 0x20, NO_DUMP )
-	// not dumped, hand-made with the P0101 contents, which fit the sound program
-	ROM_FILL( 0x00, 0x08, 0xfc )
-	ROM_FILL( 0x08, 0x08, 0xfd )
-	ROM_FILL( 0x10, 0x04, 0xff )
-	ROM_FILL( 0x14, 0x04, 0x7f )
-	ROM_FILL( 0x18, 0x04, 0xfb )
-	ROM_FILL( 0x1c, 0x01, 0xef )
-	ROM_FILL( 0x1d, 0x01, 0xf7 )
-	ROM_FILL( 0x1e, 0x01, 0xbf )
-	ROM_FILL( 0x1f, 0x01, 0xdf )
+	ROM_LOAD( "82s123.ic20", 0x00, 0x20, BAD_DUMP CRC(3fd60d3a) SHA1(8100fa7453638ac40193b5d92404f41b101ed2cc) ) // not dumped, assumed to be the same as Black Tiger's
 
 	ROM_REGION( 0x10000, "mod4", ROMREGION_INVERT ) // on MOD-4 board
 	ROM_LOAD32_BYTE( "ma_0401_27128.bin", 0x00003, 0x04000, CRC(ad9f97d2) SHA1(1b8cde21c5fd5f1970ef6cc20616bff5c36a6b68) ) // 1ST AND 2ND HALF IDENTICAL
@@ -325,7 +241,7 @@ ROM_START( mastboyom )
 	ROM_LOAD32_BYTE( "ma_0404_27128.bin", 0x00000, 0x04000, CRC(7e9286c2) SHA1(495b065ee5cf0f5a88dee7eb999a54dae53921bd) ) // 1ST AND 2ND HALF IDENTICAL
 
 	ROM_REGION( 0x200, "mod3", 0 ) // on MOD-3 board, address decoder
-	ROM_LOAD( "p0314_82s147a.bin", 0x000, 0x200, CRC(aea2bbab) SHA1(506cca2acd8e65e5dbddef3a7e93950d54cf3d5a) )
+	ROM_LOAD( "p0314_82s147a.bin", 0x000, 0x200, NO_DUMP )
 ROM_END
 
 ROM_START( mastboyoma )
@@ -340,17 +256,7 @@ ROM_START( mastboyoma )
 	ROM_LOAD( "ma_0101_v_27c256.bin", 0x0000, 0x8000, CRC(e754176b) SHA1(325415ddc6bbe77493a7ee0130c1fe103f771bb0) ) // 1xxxxxxxxxxxxxx = 0xFF, only differs from ma_0101_n at 0x89 and 0x91
 
 	ROM_REGION( 0x20, "mod1:prom", 0 )
-	ROM_LOAD( "82s123.ic20", 0x00, 0x20, NO_DUMP )
-	// not dumped, hand-made with the P0101 contents, which fit the sound program
-	ROM_FILL( 0x00, 0x08, 0xfc )
-	ROM_FILL( 0x08, 0x08, 0xfd )
-	ROM_FILL( 0x10, 0x04, 0xff )
-	ROM_FILL( 0x14, 0x04, 0x7f )
-	ROM_FILL( 0x18, 0x04, 0xfb )
-	ROM_FILL( 0x1c, 0x01, 0xef )
-	ROM_FILL( 0x1d, 0x01, 0xf7 )
-	ROM_FILL( 0x1e, 0x01, 0xbf )
-	ROM_FILL( 0x1f, 0x01, 0xdf )
+	ROM_LOAD( "82s123.ic20", 0x00, 0x20, BAD_DUMP CRC(3fd60d3a) SHA1(8100fa7453638ac40193b5d92404f41b101ed2cc) ) // not dumped, assumed to be the same as Black Tiger's
 
 	ROM_REGION( 0x10000, "mod4", ROMREGION_INVERT ) // on MOD-4 board
 	ROM_LOAD32_BYTE( "ma_0401_27128.bin", 0x00003, 0x04000, CRC(ad9f97d2) SHA1(1b8cde21c5fd5f1970ef6cc20616bff5c36a6b68) ) // 1ST AND 2ND HALF IDENTICAL
@@ -359,7 +265,7 @@ ROM_START( mastboyoma )
 	ROM_LOAD32_BYTE( "ma_0404_27128.bin", 0x00000, 0x04000, CRC(7e9286c2) SHA1(495b065ee5cf0f5a88dee7eb999a54dae53921bd) ) // 1ST AND 2ND HALF IDENTICAL
 
 	ROM_REGION( 0x200, "mod3", 0 ) // on MOD-3 board, address decoder
-	ROM_LOAD( "p0314_82s147a.bin", 0x000, 0x200, CRC(aea2bbab) SHA1(506cca2acd8e65e5dbddef3a7e93950d54cf3d5a) )
+	ROM_LOAD( "p0314_82s147a.bin", 0x000, 0x200, NO_DUMP )
 ROM_END
 
 

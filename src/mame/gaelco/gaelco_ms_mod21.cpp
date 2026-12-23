@@ -5,18 +5,19 @@
     Gaelco Modular System MOD 21/1 board
 
     Video timing and palette: a crystal, two 82S129 timing PROMs (IC4
-    horizontal, IC12 vertical) and the palette RAM, three UM2148 for 1024
+    horizontal, IC12 vertical), the palette RAM, three UM2148 for 1024
     entries of 12 bits that the CPU sees as a green and red byte and a blue
-    byte, selected by A10.
+    byte, selected by A10, and a 74LS148 (IC23) that gives the two highest
+    bits of the entry, see gaelco_ms_video.cpp.
 
     The pixel clock is the crystal divided by 4 and each PROM entry lasts two
     pixels or two lines. The entry with bit 3 set is the last one, bit 2 is
     the sync and the picture is blanked by bit 0 of the horizontal PROM and
     bit 1 of the vertical one. Bit 1 of the horizontal PROM opens the window
     in which the other boards fetch their pixels, two entries before the
-    visible area. Bit 0 of the vertical PROM pulses several times per frame.
-    The drivers configure the screen with this timing, and the device checks
-    it against the PROMs.
+    visible area. Bit 0 of the vertical PROM pulses 16 times per frame, or 8
+    on PROM 203. The drivers configure the screen with this timing, and the
+    device checks it against the PROMs.
 
     The other boards position their pictures from these signals: the MOD 4
     boards count from the end of the sync pulses and the MOD 51 board from
@@ -51,7 +52,10 @@
     line, as each lasts two, so their drivers set it.
 
     TODO:
-    - what uses bit 0 of the vertical PROM, maybe the MOD 1 interrupt
+    - what uses bit 0 of the vertical PROM. It could be the interrupt of the
+      MOD 1 boards without the M5205: it's within 6 % of the rate that gives
+      Black Tiger, Gryzor and Twin Cobra the tempo of the original games, but
+      Slap Fight would play 30 % too fast
     - why the tile layers come out earlier than in the other cages, and why
       vertical PROM 203 moves the pictures a line
 
@@ -59,6 +63,9 @@
 
 #include "emu.h"
 #include "gaelco_ms_mod21.h"
+
+#include <algorithm>
+#include <bit>
 
 
 namespace {
@@ -75,12 +82,12 @@ DEFINE_DEVICE_TYPE(GAELCO_MS_MOD21, gaelco_ms_mod21_device, "gaelco_ms_mod21", "
 gaelco_ms_mod21_device::gaelco_ms_mod21_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, GAELCO_MS_MOD21, tag, owner, clock),
 	device_palette_interface(mconfig, *this),
-	device_gaelco_ms_timing_interface(mconfig, *this, TILEMAP_LEAD),
+	device_gaelco_ms_video_interface(mconfig, *this, TILEMAP_LEAD),
+	device_gaelco_ms_board_interface(mconfig, *this),
 	m_screen(*this, finder_base::DUMMY_TAG),
 	m_prom(*this, DEVICE_SELF),
 	m_vertical_correction(0),
-	m_green_red{ },
-	m_blue{ }
+	m_palette_ram{ }
 {
 }
 
@@ -101,13 +108,33 @@ void gaelco_ms_mod21_device::device_start()
 	set_timing(*m_screen, clock() / 4, hentries * 2, hvisible * 2, hblank * 2, hsync_end * 2,
 			vtotal, vvisible * 2, vblank * 2, (vsync_end * 2 + vtotal - m_vertical_correction) % vtotal);
 
-	save_item(NAME(m_green_red));
-	save_item(NAME(m_blue));
+	// the priority encoder
+	for (u32 lines = 0; lines < 16; lines++)
+		set_palette_bank(lines, std::min(std::countr_one(lines), 3));
+
+	save_item(NAME(m_palette_ram));
 }
 
 u32 gaelco_ms_mod21_device::palette_entries() const noexcept
 {
 	return 0x400;
+}
+
+void gaelco_ms_mod21_device::board_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
+{
+	if (space.data_width() == 16)
+	{
+		space.install_readwrite_handler(start, start + 0x7ff,
+				read16sm_delegate(*this, FUNC(gaelco_ms_mod21_device::palette_r)), write16s_delegate(*this, FUNC(gaelco_ms_mod21_device::palette_w)));
+	}
+	else
+	{
+		// the decoder can give other uses to a part of the RAM area
+		offs_t const base = start & 0x7ff;
+		space.install_readwrite_handler(start, end,
+				read8sm_delegate(*this, [this, base] (offs_t offset) -> u8 { return palette8_r(base + offset); }, "palette8_r"),
+				write8sm_delegate(*this, [this, base] (offs_t offset, u8 data) { palette8_w(base + offset, data); }, "palette8_w"));
+	}
 }
 
 
@@ -145,30 +172,34 @@ void gaelco_ms_mod21_device::low_run(offs_t base, u16 entries, u8 bit, u16 &star
 }
 
 
-u8 gaelco_ms_mod21_device::green_red_r(offs_t offset)
+u16 gaelco_ms_mod21_device::palette_r(offs_t offset)
 {
-	return m_green_red[offset & 0x3ff];
+	return (palette8_r(offset << 1) << 8) | palette8_r((offset << 1) | 1);
 }
 
-void gaelco_ms_mod21_device::green_red_w(offs_t offset, u8 data)
+void gaelco_ms_mod21_device::palette_w(offs_t offset, u16 data, u16 mem_mask)
 {
-	m_green_red[offset & 0x3ff] = data;
-	update_pen(offset & 0x3ff);
+	if (ACCESSING_BITS_8_15)
+		palette8_w(offset << 1, data >> 8);
+	if (ACCESSING_BITS_0_7)
+		palette8_w((offset << 1) | 1, data & 0xff);
 }
 
-u8 gaelco_ms_mod21_device::blue_r(offs_t offset)
+u8 gaelco_ms_mod21_device::palette8_r(offs_t offset)
 {
-	return m_blue[offset & 0x3ff];
+	return m_palette_ram[offset & 0x7ff];
 }
 
-void gaelco_ms_mod21_device::blue_w(offs_t offset, u8 data)
+void gaelco_ms_mod21_device::palette8_w(offs_t offset, u8 data)
 {
-	m_blue[offset & 0x3ff] = data;
+	m_palette_ram[offset & 0x7ff] = data;
 	update_pen(offset & 0x3ff);
 }
 
 void gaelco_ms_mod21_device::update_pen(offs_t entry)
 {
 	// red in the low half of the green and red byte, green in the high half, blue in the low half of the blue byte
-	set_pen_color(entry, pal4bit(m_green_red[entry]), pal4bit(m_green_red[entry] >> 4), pal4bit(m_blue[entry]));
+	u8 const green_red = m_palette_ram[entry];
+	u8 const blue = m_palette_ram[0x400 + entry];
+	set_pen_color(entry, pal4bit(green_red), pal4bit(green_red >> 4), pal4bit(blue));
 }

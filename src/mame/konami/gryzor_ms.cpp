@@ -65,6 +65,8 @@
 #include "speaker.h"
 #include "tilemap.h"
 
+#include "multibyte.h"
+
 
 namespace {
 
@@ -78,10 +80,7 @@ public:
 		m_mod4(*this, { "mod4_tx", "mod4_a", "mod4_b" }),
 		m_mod21(*this, "mod21"),
 		m_mod51(*this, "mod51"),
-		m_screen(*this, "screen"),
-		m_gfxdecode(*this, "gfxdecode"),
-		m_ram2(*this, "ram2", 0x1000, ENDIANNESS_BIG),
-		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
+		m_ram2(*this, "ram2", 0x1000, ENDIANNESS_BIG)
 	{ }
 
 	void gryzorm(machine_config &config) ATTR_COLD;
@@ -95,42 +94,14 @@ private:
 	required_device_array<gaelco_ms_mod4_device, 3> m_mod4;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
-	required_device<screen_device> m_screen;
-	required_device<gfxdecode_device> m_gfxdecode;
 	memory_share_creator<u8> m_ram2;
-	memory_share_creator<u8> m_spriteram;
 
-	void mod3_install(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch) ATTR_COLD;
-	template <u32 Which> void install_mod4(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write) ATTR_COLD;
-	void vblank_w(int state);
-	u8 irq_ack_r();
-	template <u32 Which> u8 mod4_r(offs_t offset);
-	template <u32 Which> void mod4_w(offs_t offset, u8 data);
-
+	void mod3_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 	void tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	void tx_tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 };
-
-
-template <u32 Which>
-u8 gryzor_ms_state::mod4_r(offs_t offset)
-{
-	// two pages of 1024 attribute and 1024 code bytes, as in the video chips of the original game
-	offs_t const entry = (offset & 0x3ff) | (BIT(offset, 11) << 10);
-	return BIT(offset, 10) ? m_mod4[Which]->code_r(entry) : m_mod4[Which]->attr_r(entry);
-}
-
-template <u32 Which>
-void gryzor_ms_state::mod4_w(offs_t offset, u8 data)
-{
-	offs_t const entry = (offset & 0x3ff) | (BIT(offset, 11) << 10);
-	if (BIT(offset, 10))
-		m_mod4[Which]->code_w(entry, data);
-	else
-		m_mod4[Which]->attr_w(entry, data);
-}
 
 
 void gryzor_ms_state::tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
@@ -162,109 +133,38 @@ u32 gryzor_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, 
 {
 	// the second CPU writes the X scroll of the original game plus 0xa8 and its Y scroll, and 0x00ff for the
 	// text, which puts the five columns at the left, one pixel off the original game
-	m_mod4[MOD4_A]->set_scrollx(mod4_r<MOD4_A>(0x808));
-	m_mod4[MOD4_A]->set_scrolly(mod4_r<MOD4_A>(0x80e));
-	m_mod4[MOD4_B]->set_scrollx(mod4_r<MOD4_B>(0xffc));
-	m_mod4[MOD4_B]->set_scrolly(mod4_r<MOD4_B>(0xffe));
-	m_mod4[MOD4_TX]->set_scrollx(m_ram2[0] | (m_ram2[1] << 8));
-	m_mod4[MOD4_TX]->set_scrolly(m_ram2[2] | (m_ram2[3] << 8));
+	m_mod4[MOD4_A]->set_scrollx(m_mod4[MOD4_A]->vram8_r(0x808));
+	m_mod4[MOD4_A]->set_scrolly(m_mod4[MOD4_A]->vram8_r(0x80e));
+	m_mod4[MOD4_B]->set_scrollx(m_mod4[MOD4_B]->vram8_r(0xffc));
+	m_mod4[MOD4_B]->set_scrolly(m_mod4[MOD4_B]->vram8_r(0xffe));
+	m_mod4[MOD4_TX]->set_scrollx(get_u16le(&m_ram2[0]));
+	m_mod4[MOD4_TX]->set_scrolly(get_u16le(&m_ram2[2]));
 
 	m_mod4[MOD4_B]->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
 	m_mod4[MOD4_A]->draw(screen, bitmap, cliprect);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	m_mod51->draw(bitmap, cliprect);
 	m_mod4[MOD4_TX]->draw(screen, bitmap, cliprect);
 
 	return 0;
 }
 
 
-void gryzor_ms_state::vblank_w(int state)
+void gryzor_ms_state::mod3_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	// one interrupt for both CPUs, acknowledged by the second one
-	if (state)
-		m_mod3->irq_w(ASSERT_LINE);
-}
-
-u8 gryzor_ms_state::irq_ack_r()
-{
-	if (!machine().side_effects_disabled())
-		m_mod3->irq_w(CLEAR_LINE);
-	return 0xff;
-}
-
-
-template <u32 Which>
-void gryzor_ms_state::install_mod4(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write)
-{
-	if (write)
-		view.install_write_handler(start, end, write8sm_delegate(*this, FUNC(gryzor_ms_state::mod4_w<Which>)));
-	else
-		view.install_read_handler(start, end, read8sm_delegate(*this, FUNC(gryzor_ms_state::mod4_r<Which>)));
-}
-
-void gryzor_ms_state::mod3_install(memory_view::memory_view_entry &view, offs_t start, offs_t end, bool write, u8 code, u8 latch)
-{
-	// the boards in the cage
-	switch (code)
+	switch (select)
 	{
-	case 0x5f: // interrupt acknowledge
-		if (!write)
-			view.install_read_handler(start, end, read8smo_delegate(*this, FUNC(gryzor_ms_state::irq_ack_r)));
+	case 0xb: // MOD 4/3, MOD 4/3-A and MOD 4/3-B boards
+	case 0xc:
+	case 0xd:
+	{
+		gaelco_ms_mod4_device &board = *m_mod4[select - 0xb];
+		space.install_readwrite_handler(start, end,
+				read8sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram8_r)), write8sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram8_w)));
 		break;
+	}
 
-	case 0x61: // palette, A10 selects the blue byte
-		for (offs_t area = start; area < end; area += 0x800)
-		{
-			for (u32 half = 0; half < 2; half++)
-			{
-				offs_t const first = area + (half << 10);
-				if (write)
-				{
-					view.install_write_handler(first, first + 0x3ff, half ?
-							write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)) :
-							write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
-				}
-				else
-				{
-					view.install_read_handler(first, first + 0x3ff, half ?
-							read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)) :
-							read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)));
-				}
-			}
-		}
-		break;
-
-	case 0x65: // MOD 51 sprite board
-		if (write)
-			view.install_writeonly(start, start + 0x7ff, &m_spriteram[0]);
-		else
-			view.install_rom(start, start + 0x7ff, &m_spriteram[0]);
-		break;
-
-	case 0x6d: // MOD 4/3 board
-		install_mod4<MOD4_TX>(view, start, end, write);
-		break;
-
-	case 0x71: // MOD 4/3-A board
-		install_mod4<MOD4_A>(view, start, end, write);
-		break;
-
-	case 0x75: // MOD 4/3-B board
-		install_mod4<MOD4_B>(view, start, end, write);
-		break;
-
-	case 0x79: // RAM, sprite RAM of the first video chip and variables in the original game
-		if (write)
-			view.install_writeonly(start, end, &m_ram2[0]);
-		else
-			view.install_rom(start, end, &m_ram2[0]);
-		break;
-
-	case 0x7d: // MOD 1 board
-		if (write)
-			view.install_write_handler(start, start + 0x00f, 0, (end - start) & ~0xf, 0, write8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_w)));
-		else
-			view.install_read_handler(start, start + 0x00f, 0, (end - start) & ~0xf, 0, read8sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host_r)));
+	case 0xe: // RAM, sprite RAM of the first video chip and variables in the original game
+		space.install_ram(start, end, &m_ram2[0]);
 		break;
 	}
 }
@@ -334,73 +234,57 @@ static INPUT_PORTS_START( gryzorm )
 INPUT_PORTS_END
 
 
-static const gfx_layout sprite_layout =
-{
-	16, 16,
-	RGN_FRAC(1, 1),
-	4,
-	{ 0, 8, 16, 24 },
-	{ STEP8(0, 1), STEP8(16 * 32, 1) },
-	{ STEP16(0, 32) },
-	16 * 16 * 4
-};
-
-static GFXDECODE_START( gfx_gryzor_ms )
-	GFXDECODE_ENTRY( "sprites", 0, sprite_layout, 0x100, 16 )
-GFXDECODE_END
-
-
 void gryzor_ms_state::gryzorm(machine_config &config)
 {
 	// basic machine hardware
 	GAELCO_MS_MOD3_6809(config, m_mod3, 22.1184_MHz_XTAL);
+	m_mod3->set_board(gaelco_ms_mod3_6809_device::board::MOD3_2);
 	m_mod3->set_prom_a1_bank(true); // the program needs four bank bits
+	m_mod3->set_palette_board(m_mod21);
+	m_mod3->set_sprite_board(m_mod51);
+	m_mod3->set_sound_board(m_mod1);
 	m_mod3->set_install_callback(FUNC(gryzor_ms_state::mod3_install));
 
 	// the two CPUs share the RAM of the MOD 3 board, and the second one polls flags the first one sets only briefly
 	config.set_perfect_quantum("mod3:cpu0");
 
 	// video hardware
-	SCREEN(config, m_screen);
-	m_screen->set_raw(24_MHz_XTAL / 4, 384, 0, 280, 266, 16, 240); // MOD 21/1 PROMs 206 and 202
-	m_screen->set_screen_update(FUNC(gryzor_ms_state::screen_update));
-	m_screen->screen_vblank().set(FUNC(gryzor_ms_state::vblank_w));
-	m_screen->set_palette(m_mod21);
-
-	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_gryzor_ms);
+	screen_device &screen(SCREEN(config, "screen"));
+	screen.set_raw(24_MHz_XTAL / 4, 384, 0, 280, 266, 16, 240); // MOD 21/1 PROMs 206 and 202
+	screen.set_screen_update(FUNC(gryzor_ms_state::screen_update));
+	screen.screen_vblank().set(m_mod3, FUNC(gaelco_ms_mod3_6809_device::vblank_w));
+	screen.set_palette(m_mod21);
 
 	GAELCO_MS_MOD21(config, m_mod21, 24_MHz_XTAL);
-	m_mod21->set_screen(m_screen);
+	m_mod21->set_screen(screen);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod21);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return m_spriteram[offset]; });
+	m_mod51->set_video_board(m_mod21);
+	m_mod51->set_palette_line(1);
 	m_mod51->set_sprite_callback(FUNC(gryzor_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4[MOD4_B]);
-	m_mod4[MOD4_B]->set_timing(m_mod21);
-	m_mod4[MOD4_B]->set_palette(m_mod21);
-	m_mod4[MOD4_B]->set_color_base(0x300);
+	m_mod4[MOD4_B]->set_video_board(m_mod21);
 	m_mod4[MOD4_B]->set_tile_size(8);
 	m_mod4[MOD4_B]->set_layout(TILEMAP_SCAN_ROWS, 32, 32);
+	m_mod4[MOD4_B]->set_byte_line(10, 0);
 	m_mod4[MOD4_B]->set_tile_callback(FUNC(gryzor_ms_state::tile_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4[MOD4_A]);
-	m_mod4[MOD4_A]->set_timing(m_mod21);
-	m_mod4[MOD4_A]->set_palette(m_mod21);
-	m_mod4[MOD4_A]->set_color_base(0x200);
+	m_mod4[MOD4_A]->set_video_board(m_mod21);
+	m_mod4[MOD4_A]->set_palette_line(2);
 	m_mod4[MOD4_A]->set_tile_size(8);
 	m_mod4[MOD4_A]->set_layout(TILEMAP_SCAN_ROWS, 32, 32);
-	m_mod4[MOD4_A]->set_transparent_pen(15);
+	m_mod4[MOD4_A]->set_byte_line(10, 0);
 	m_mod4[MOD4_A]->set_tile_callback(FUNC(gryzor_ms_state::tile_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4[MOD4_TX]);
-	m_mod4[MOD4_TX]->set_timing(m_mod21);
-	m_mod4[MOD4_TX]->set_palette(m_mod21);
+	m_mod4[MOD4_TX]->set_video_board(m_mod21);
+	m_mod4[MOD4_TX]->set_palette_line(0);
 	m_mod4[MOD4_TX]->set_tile_size(8);
 	m_mod4[MOD4_TX]->set_planes(2);
 	m_mod4[MOD4_TX]->set_layout(TILEMAP_SCAN_COLS, 64, 32);
-	m_mod4[MOD4_TX]->set_transparent_pen(3);
+	m_mod4[MOD4_TX]->set_byte_line(10, 0);
 	m_mod4[MOD4_TX]->set_tile_callback(FUNC(gryzor_ms_state::tx_tile_cb));
 
 	// sound hardware
@@ -446,7 +330,7 @@ ROM_START( gryzorm )
 	ROM_LOAD32_BYTE( "mod_4-3_b_gz4b03_27512.ic15", 0x00001, 0x10000, CRC(4aa2b6b9) SHA1(547653b220d5981160d1b31a68f0001a0d406c03) )
 	ROM_LOAD32_BYTE( "mod_4-3_b_gz4b04_27512.ic14", 0x00000, 0x10000, CRC(8f77c11b) SHA1(32ba5870576ce419a4991091607de99d4f98583a) )
 
-	ROM_REGION( 0x80000, "sprites", ROMREGION_INVERT ) // on MOD 51 board
+	ROM_REGION( 0x80000, "mod51", ROMREGION_INVERT ) // on MOD 51 board
 	ROM_LOAD32_BYTE( "mod_51_sub_gz501_27512.bin",  0x00003, 0x10000, CRC(a42793fd) SHA1(89856a72301c9fa5e59b8b3304df953cf358cefb) )
 	ROM_LOAD32_BYTE( "mod_51_sub_gz502_27512.bin",  0x00002, 0x10000, CRC(6ccfb733) SHA1(657161e725cd48cbc807c75ecd0644de8f7d0270) )
 	ROM_LOAD32_BYTE( "mod_51_sub_gz503_27512.bin",  0x00001, 0x10000, CRC(0a17cc17) SHA1(9bed123b6754d9b8f7cfba2176536f3e453d94f0) )
@@ -460,11 +344,10 @@ ROM_START( gryzorm )
 	ROM_LOAD( "mod_21-1_p0206_82s129.ic4",       0x000, 0x100, CRC(a47680d5) SHA1(6475cad53b91f6ef1043e7330b79f58695fd7ec9) )
 	ROM_LOAD( "mod_21-1_p0202_82s129.ic12",      0x100, 0x100, CRC(e434128a) SHA1(ef0f6d8daef8b25211095577a182cdf120a272c1) )
 
-	ROM_REGION( 0x200, "plds", ROMREGION_ERASEFF )
-	ROM_LOAD( "mod_4-3_p0403_pal16r8.ic29",   0x000, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) ) // Same on all MOD 4/3 PCBs
-	ROM_LOAD( "mod_4-3_a_p0403_pal16r8.ic29", 0x000, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) ) // Same on all MOD 4/3 PCBs
-	ROM_LOAD( "mod_4-3_b_p0403_pal16r8.ic29", 0x000, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) ) // Same on all MOD 4/3 PCBs
-	ROM_LOAD( "mod_51_p0503_pal16r6a.ic46",   0x000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
+	ROM_REGION( 0x104, "plds", ROMREGION_ERASEFF )
+	ROM_LOAD( "mod_4-3_p0403_pal16r8.ic29",   0x000, 0x104, BAD_DUMP CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) ) // not dumped, assumed to be the same as Double Dragon's
+	ROM_LOAD( "mod_4-3_a_p0403_pal16r8.ic29", 0x000, 0x104, BAD_DUMP CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) ) // not dumped, assumed to be the same as Double Dragon's
+	ROM_LOAD( "mod_4-3_b_p0403_pal16r8.ic29", 0x000, 0x104, BAD_DUMP CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) ) // not dumped, assumed to be the same as Double Dragon's
 ROM_END
 
 } // anonymous namespace

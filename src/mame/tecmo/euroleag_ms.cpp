@@ -27,11 +27,9 @@
 
     There is no MOD 21/1 board: the MOD 9/2 board generates the video timing and has the palette RAM.
 
-    The GALs of the COMP 3Z-1 board (3138 for the first CPU, 3238 for the second) decode A8-A15 of
-    their CPU into its own EPROMs, RAM and bank latch, and into a 3-bit board code for the accesses
-    that go through the CPU board under it. Both send 0xfd00-0xfdff there with the same code, so the
-    second CPU's write to 0xfd0c acknowledges the MOD 9/2 interrupt as the first CPU's does: the
-    interrupt goes to both CPUs.
+    Both GALs of the COMP 3Z-1 board select the MOD 9/2 board at 0xfd00-0xfdff, so the second CPU's
+    write to 0xfd0c acknowledges its interrupt as the first CPU's does: the interrupt goes to both
+    CPUs.
 
     Gaelco requested the registry of the "Euro League" trademark on 1990, and it was a Gaelco
     protected trademark (in Spain) until 1999 (they paid a 5-year renew in 1994):
@@ -39,16 +37,15 @@
 
     TODO:
     - the scroll correction of the MOD 4 boards, fitted: the position model of the MOD 4 device puts the
-      layers 2 pixels left (see the TODO of gaelco_ms_timing.cpp for the horizontal sync)
+      layers 2 pixels left (see the TODO of gaelco_ms_video.cpp for the horizontal sync)
 */
 
 #include "emu.h"
 
+#include "../gaelco/gaelco_ms_comp3z1.h"
 #include "../gaelco/gaelco_ms_mod4.h"
 #include "../gaelco/gaelco_ms_mod51.h"
 #include "../gaelco/gaelco_ms_mod9.h"
-
-#include "cpu/z80/z80.h"
 
 #include "screen.h"
 #include "speaker.h"
@@ -61,67 +58,30 @@ class euroleag_ms_state : public driver_device
 public:
 	euroleag_ms_state(const machine_config &mconfig, device_type type, const char *tag) :
 		driver_device(mconfig, type, tag),
-		m_maincpu(*this, "maincpu"),
-		m_subcpu(*this, "sub"),
-		m_gfxdecode(*this, "gfxdecode"),
+		m_comp3z1(*this, "comp3z1"),
 		m_mod4(*this, { "mod4_tx", "mod4_fg", "mod4_bg" }),
 		m_mod51(*this, "mod51"),
-		m_mod9(*this, "mod9"),
-		m_spriteram(*this, "spriteram"),
-		m_mainbank(*this, "mainbank"),
-		m_subbank(*this, "subbank")
+		m_mod9(*this, "mod9")
 	{ }
 
 	void euroleagm(machine_config &config) ATTR_COLD;
 
-protected:
-	virtual void machine_start() override ATTR_COLD;
-
 private:
 	enum : u8 { MOD4_TX, MOD4_FG, MOD4_BG };
 
-	required_device<cpu_device> m_maincpu;
-	required_device<cpu_device> m_subcpu;
-	required_device<gfxdecode_device> m_gfxdecode;
+	required_device<gaelco_ms_comp3z1_device> m_comp3z1;
 	required_device_array<gaelco_ms_mod4_device, 3> m_mod4;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod9_ym2203_device> m_mod9;
-	required_shared_ptr<u8> m_spriteram;
-	required_memory_bank m_mainbank;
-	required_memory_bank m_subbank;
 
-	u8 mod4_read(u32 which, offs_t offset) const;
-	template <u32 Which> u8 mod4_r(offs_t offset) { return mod4_read(Which, offset); }
-	template <u32 Which> void mod4_w(offs_t offset, u8 data);
+	void comp3z1_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
+
 	void tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	u32 sprite_priority(u8 attr, u8 color);
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
-
-	void main_bank_w(u8 data);
-	void sub_bank_w(u8 data);
-
-	void main_map(address_map &map) ATTR_COLD;
-	void sub_map(address_map &map) ATTR_COLD;
 };
 
-
-u8 euroleag_ms_state::mod4_read(u32 which, offs_t offset) const
-{
-	// each 4 KB holds 2048 attribute bytes and then 2048 code bytes, as in the video RAM of the original game
-	offs_t const entry = (offset & 0x7ff) | (BIT(offset, 12) << 11);
-	return BIT(offset, 11) ? m_mod4[which]->code_r(entry) : m_mod4[which]->attr_r(entry);
-}
-
-template <u32 Which>
-void euroleag_ms_state::mod4_w(offs_t offset, u8 data)
-{
-	offs_t const entry = (offset & 0x7ff) | (BIT(offset, 12) << 11);
-	if (BIT(offset, 11))
-		m_mod4[Which]->code_w(entry, data);
-	else
-		m_mod4[Which]->attr_w(entry, data);
-}
 
 void euroleag_ms_state::tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
 {
@@ -148,61 +108,42 @@ u32 euroleag_ms_state::sprite_priority(u8 attr, u8 color)
 
 u32 euroleag_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	auto const scroll = [this] (u32 which, offs_t offset)
-	{
-		m_mod4[which]->set_scrollx(mod4_read(which, offset) | (mod4_read(which, offset + 1) << 8));
-		m_mod4[which]->set_scrolly(mod4_read(which, offset + 2) | (mod4_read(which, offset + 3) << 8));
-	};
-	scroll(MOD4_TX, 0x0ffc);
-	scroll(MOD4_FG, 0x0ffc);
-	scroll(MOD4_BG, 0x1f00);
-
 	screen.priority().fill(0, cliprect);
-	m_mod4[MOD4_BG]->draw(screen, bitmap, cliprect);
+	m_mod4[MOD4_BG]->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
 	m_mod4[MOD4_FG]->draw(screen, bitmap, cliprect, 0, 1);
 	m_mod4[MOD4_TX]->draw(screen, bitmap, cliprect, 0, 1);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0), screen.priority());
+	m_mod51->draw(bitmap, cliprect, screen.priority());
 
 	return 0;
 }
 
 
-void euroleag_ms_state::main_bank_w(u8 data)
+void euroleag_ms_state::comp3z1_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	m_mainbank->set_entry(data >> 3);
-}
+	switch (select)
+	{
+	case 0xb: // MOD 4 boards for the text and the foreground, with the scroll registers at the end of the RAM
+	case 0xc:
+	{
+		gaelco_ms_mod4_device &board = *m_mod4[(select == 0xb) ? MOD4_TX : MOD4_FG];
+		space.install_readwrite_handler(start, end,
+				read8sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram8_r)), write8sm_delegate(board, FUNC(gaelco_ms_mod4_device::vram8_w)));
+		space.install_write_handler(end - 3, end, write8sm_delegate(board, FUNC(gaelco_ms_mod4_device::scroll8_w)));
+		break;
+	}
 
-void euroleag_ms_state::sub_bank_w(u8 data)
-{
-	m_subbank->set_entry(data >> 3);
-}
+	case 0xd: // MOD 4 board for the background, with a code for each half of the RAM
+		space.install_readwrite_handler(start, end,
+				read8sm_delegate(*m_mod4[MOD4_BG], FUNC(gaelco_ms_mod4_device::vram8_r)), write8sm_delegate(*m_mod4[MOD4_BG], FUNC(gaelco_ms_mod4_device::vram8_w)));
+		break;
 
-
-void euroleag_ms_state::main_map(address_map &map)
-{
-	map(0x0000, 0x7fff).rom();
-	map(0x8000, 0x9fff).ram();
-	map(0xa000, 0xafff).rw(FUNC(euroleag_ms_state::mod4_r<MOD4_FG>), FUNC(euroleag_ms_state::mod4_w<MOD4_FG>));
-	map(0xc000, 0xdfff).rw(FUNC(euroleag_ms_state::mod4_r<MOD4_BG>), FUNC(euroleag_ms_state::mod4_w<MOD4_BG>));
-	map(0xe000, 0xefff).rw(FUNC(euroleag_ms_state::mod4_r<MOD4_TX>), FUNC(euroleag_ms_state::mod4_w<MOD4_TX>));
-	map(0xf000, 0xf7ff).bankr(m_mainbank);
-	map(0xf800, 0xfbff).ram().share("main_sub");
-	map(0xfc00, 0xfc00).w(FUNC(euroleag_ms_state::main_bank_w));
-	map(0xfd00, 0xfd0f).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::io_r), FUNC(gaelco_ms_mod9_device_base::io_w));
-}
-
-void euroleag_ms_state::sub_map(address_map &map)
-{
-	map(0x0000, 0xbfff).rom();
-	map(0xc000, 0xcfff).ram();
-	map(0xd000, 0xd3ff).ram().share(m_spriteram);
-	map(0xd800, 0xdfff).ram();
-	map(0xe000, 0xe7ff).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::palette8_r), FUNC(gaelco_ms_mod9_device_base::palette8_w));
-	map(0xe800, 0xefff).rom();
-	map(0xf000, 0xf7ff).bankr(m_subbank);
-	map(0xf800, 0xfbff).ram().share("main_sub");
-	map(0xfc00, 0xfc00).w(FUNC(euroleag_ms_state::sub_bank_w));
-	map(0xfd00, 0xfd0f).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::io_r), FUNC(gaelco_ms_mod9_device_base::io_w));
+	case 0xe:
+		space.install_readwrite_handler(start, end,
+				read8sm_delegate(*this, [this] (offs_t offset) -> u8 { return m_mod4[MOD4_BG]->vram8_r(0x1000 + offset); }, "bg_upper_r"),
+				write8sm_delegate(*this, [this] (offs_t offset, u8 data) { m_mod4[MOD4_BG]->vram8_w(0x1000 + offset, data); }, "bg_upper_w"));
+		space.install_write_handler(start + 0xf00, start + 0xf03, write8sm_delegate(*m_mod4[MOD4_BG], FUNC(gaelco_ms_mod4_device::scroll8_w)));
+		break;
+	}
 }
 
 
@@ -262,67 +203,39 @@ static INPUT_PORTS_START( euroleagm )
 INPUT_PORTS_END
 
 
-static const gfx_layout sprite_layout =
-{
-	16, 16,
-	RGN_FRAC(1, 1),
-	4,
-	{ 0, 8, 16, 24 },
-	{ STEP8(0, 1), STEP8(16 * 32, 1) },
-	{ STEP16(0, 32) },
-	16 * 16 * 4
-};
-
-static GFXDECODE_START( gfx_euroleag_ms )
-	GFXDECODE_ENTRY( "sprites", 0, sprite_layout, 0x000, 16 )
-GFXDECODE_END
-
-
-void euroleag_ms_state::machine_start()
-{
-	m_mainbank->configure_entries(0, 32, memregion("maincpu")->base() + 0x10000, 0x800);
-	m_subbank->configure_entries(0, 32, memregion("sub")->base() + 0x10000, 0x800);
-}
-
-
 void euroleag_ms_state::euroleagm(machine_config &config)
 {
-	Z80(config, m_maincpu, 16_MHz_XTAL / 2); // divider guessed
-	m_maincpu->set_addrmap(AS_PROGRAM, &euroleag_ms_state::main_map);
-
-	Z80(config, m_subcpu, 16_MHz_XTAL / 2); // divider guessed
-	m_subcpu->set_addrmap(AS_PROGRAM, &euroleag_ms_state::sub_map);
+	GAELCO_MS_COMP3Z1(config, m_comp3z1, 16_MHz_XTAL);
+	m_comp3z1->set_palette_board(m_mod9);
+	m_comp3z1->set_sprite_board(m_mod51);
+	m_comp3z1->set_sound_board(m_mod9);
+	m_comp3z1->set_install_callback(FUNC(euroleag_ms_state::comp3z1_install));
 
 	screen_device &screen(SCREEN(config, "screen"));
 	screen.set_raw(20_MHz_XTAL / 4, 320, 0, 256, 264, 16, 240);
 	screen.set_screen_update(FUNC(euroleag_ms_state::screen_update));
 	screen.set_palette(m_mod9);
 
-	GFXDECODE(config, m_gfxdecode, m_mod9, gfx_euroleag_ms);
-
 	GAELCO_MS_MOD4(config, m_mod4[MOD4_TX]);
-	m_mod4[MOD4_TX]->set_timing(m_mod9);
+	m_mod4[MOD4_TX]->set_video_board(m_mod9);
+	m_mod4[MOD4_TX]->set_palette_line(0);
 	m_mod4[MOD4_TX]->set_scroll_correction(-2, 0); // see the TODO
-	m_mod4[MOD4_TX]->set_palette(m_mod9);
-	m_mod4[MOD4_TX]->set_color_base(0x100);
 	m_mod4[MOD4_TX]->set_tile_size(8);
+	m_mod4[MOD4_TX]->set_byte_line(11, 0);
 	m_mod4[MOD4_TX]->set_layout(TILEMAP_SCAN_ROWS, 64, 32);
-	m_mod4[MOD4_TX]->set_transparent_pen(15);
 
 	GAELCO_MS_MOD4(config, m_mod4[MOD4_FG]);
-	m_mod4[MOD4_FG]->set_timing(m_mod9);
+	m_mod4[MOD4_FG]->set_video_board(m_mod9);
+	m_mod4[MOD4_FG]->set_palette_line(1);
 	m_mod4[MOD4_FG]->set_scroll_correction(-2, 0);
-	m_mod4[MOD4_FG]->set_palette(m_mod9);
-	m_mod4[MOD4_FG]->set_color_base(0x200);
+	m_mod4[MOD4_FG]->set_byte_line(11, 0);
 	m_mod4[MOD4_FG]->set_layout(TILEMAP_SCAN_ROWS, 64, 32);
-	m_mod4[MOD4_FG]->set_transparent_pen(15);
 	m_mod4[MOD4_FG]->set_tile_callback(FUNC(euroleag_ms_state::tile_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4[MOD4_BG]);
-	m_mod4[MOD4_BG]->set_timing(m_mod9);
+	m_mod4[MOD4_BG]->set_video_board(m_mod9);
 	m_mod4[MOD4_BG]->set_scroll_correction(-2, 0);
-	m_mod4[MOD4_BG]->set_palette(m_mod9);
-	m_mod4[MOD4_BG]->set_color_base(0x300);
+	m_mod4[MOD4_BG]->set_byte_line(11, 0);
 	m_mod4[MOD4_BG]->set_layout(TILEMAP_SCAN_ROWS, 64, 32);
 	m_mod4[MOD4_BG]->set_tile_callback(FUNC(euroleag_ms_state::tile_cb));
 
@@ -330,8 +243,7 @@ void euroleag_ms_state::euroleagm(machine_config &config)
 
 	GAELCO_MS_MOD9_YM2203(config, m_mod9, 20_MHz_XTAL);
 	m_mod9->set_screen(screen);
-	m_mod9->irq_callback().set_inputline(m_maincpu, 0);
-	m_mod9->irq_callback().append_inputline(m_subcpu, 0);
+	m_mod9->irq_callback().set(m_comp3z1, FUNC(gaelco_ms_comp3z1_device::irq_w));
 	m_mod9->in_callback<0>().set_ioport("IN0");
 	m_mod9->in_callback<1>().set_ioport("IN1");
 	m_mod9->in_callback<2>().set_ioport("DSW1");
@@ -339,21 +251,25 @@ void euroleag_ms_state::euroleagm(machine_config &config)
 	m_mod9->add_route(ALL_OUTPUTS, "mono", 1.0);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod9);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return m_spriteram[offset]; });
+	m_mod51->set_video_board(m_mod9);
+	m_mod51->set_palette_line(2);
 	m_mod51->set_sprite_callback(FUNC(euroleag_ms_state::sprite_cb));
 	m_mod51->set_priority_callback(FUNC(euroleag_ms_state::sprite_priority));
 }
 
 
 ROM_START( euroleagm )
-	ROM_REGION( 0x20000, "maincpu", 0 ) // on the COMP 3Z-1 sub board
+	ROM_REGION( 0x40000, "comp3z1", 0 ) // on the COMP 3Z-1 sub board
 	ROM_LOAD( "3z-1_fu301.ic17", 0x00000, 0x10000, CRC(74acc161) SHA1(d8660dd6d05164df4a66125c68627e955b35bef3) ) // 7000-ffff empty
-	ROM_LOAD( "3z-1_fu302.ic15", 0x10000, 0x10000, CRC(f54ff17a) SHA1(a19850fc28a5a0da20795a5cc6b56d9c16554bce) ) // banked at f000-f7ff
+	ROM_LOAD( "3z-1_fu302.ic15", 0x10000, 0x10000, CRC(f54ff17a) SHA1(a19850fc28a5a0da20795a5cc6b56d9c16554bce) )
+	ROM_LOAD( "3z-1_fu303.ic19", 0x20000, 0x10000, CRC(348195fa) SHA1(41c59e38ec4ba4f3c2185dd32dbf4ea0318ab375) ) // c000-dfff and f000-ffff empty
+	ROM_LOAD( "3z-1_fu304.ic16", 0x30000, 0x10000, CRC(9e421c4b) SHA1(e23a1f1d5d1e960696f45df653869712eb889839) )
 
-	ROM_REGION( 0x20000, "sub", 0 ) // on the COMP 3Z-1 sub board
-	ROM_LOAD( "3z-1_fu303.ic19", 0x00000, 0x10000, CRC(348195fa) SHA1(41c59e38ec4ba4f3c2185dd32dbf4ea0318ab375) ) // c000-dfff and f000-ffff empty
-	ROM_LOAD( "3z-1_fu304.ic16", 0x10000, 0x10000, CRC(9e421c4b) SHA1(e23a1f1d5d1e960696f45df653869712eb889839) ) // banked at f000-f7ff
+	ROM_REGION( 0x117, "comp3z1:gal0", 0 )
+	ROM_LOAD( "3z-1_3138_gal16v8.ic22", 0x000, 0x117, CRC(909dab7b) SHA1(e9f4bb239fa7843743e85e236ae0c744784a3b3f) )
+
+	ROM_REGION( 0x117, "comp3z1:gal1", 0 )
+	ROM_LOAD( "3z-1_3238_gal16v8.ic24", 0x000, 0x117, CRC(e9e538d9) SHA1(9ea73a903a06111843fe64ae55cb29ee88803334) )
 
 	ROM_REGION( 0x10000, "mod9", 0 ) // on the MOD 9/2 board, sound program and samples
 	ROM_LOAD( "system2_fu101.ic6", 0x00000, 0x10000, CRC(712566ca) SHA1(9e46f9d449ff549b7a6d82283d8f903189b058e7) )
@@ -376,7 +292,7 @@ ROM_START( euroleagm )
 	ROM_LOAD32_BYTE( "r3_fu4b03.ic15", 0x00001, 0x10000, CRC(cc9dab0b) SHA1(7e5735e57b45de1b344455fa5a047ae17933de27) )
 	ROM_LOAD32_BYTE( "r3_fu4b04.ic14", 0x00000, 0x10000, CRC(d54704d2) SHA1(7d4ec0120c3516a88abbe687e8916b44bffb7bcd) )
 
-	ROM_REGION( 0x80000, "sprites", ROMREGION_INVERT ) // on the REF 1M sub-board of the MOD 51/1 board
+	ROM_REGION( 0x80000, "mod51", ROMREGION_INVERT ) // on the REF 1M sub-board of the MOD 51/1 board
 	ROM_LOAD32_BYTE( "r4_fu501.bin",   0x00003, 0x10000, CRC(d5a60096) SHA1(a8e351a4b020b4fc2b2cb7d3f0fdfb43fc44d7d9) )
 	ROM_LOAD32_BYTE( "r4_fu502.bin",   0x00002, 0x10000, CRC(26371c18) SHA1(0887041d86dc9f19dad264ae27dc56fb89ac3265) )
 	ROM_LOAD32_BYTE( "r4_fu503.bin",   0x00001, 0x10000, CRC(0da825f9) SHA1(cfba0c85fc767726c1d63f87468335d1c2f1eed8) )
@@ -389,14 +305,13 @@ ROM_START( euroleagm )
 	ROM_REGION( 0x157, "mod9:timing", 0 ) // on the MOD 9/2 board
 	ROM_LOAD( "system2_9238_gal20v8.ic18", 0x000, 0x157, CRC(dd571a59) SHA1(ef2c7b33922dd79513a4fbe6f04a2f2c2c795ada) )
 
-	ROM_REGION( 0x157, "plds", ROMREGION_ERASEFF )
-	ROM_LOAD( "r2_p0403_pal16r8a.ic29",    0x000, 0x104, CRC(506156cc) SHA1(5560671fc2c9872ed28620491af5dc486909fc6e) )
-	ROM_LOAD( "r3_p0403_pal16r8a.ic29",    0x000, 0x104, CRC(d8c6ac25) SHA1(d6184e491313ff8da5b1ce60ffe8ef517716807c) )
-	ROM_LOAD( "r4_p0503_pal16r6.ic46",     0x000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
-	ROM_LOAD( "3z-1_3138_gal16v8.ic22",    0x000, 0x117, CRC(909dab7b) SHA1(e9f4bb239fa7843743e85e236ae0c744784a3b3f) ) // Same as Gaelco Goldart ?
-	ROM_LOAD( "3z-1_3238_gal16v8.ic24",    0x000, 0x117, CRC(e9e538d9) SHA1(9ea73a903a06111843fe64ae55cb29ee88803334) ) // Same as Gaelco Goldart ?
-	ROM_LOAD( "r1_403_gal16v8.ic29",       0x000, 0x117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
+	ROM_REGION( 0x117, "mod9:encoder", 0 )
 	ROM_LOAD( "system2_9138_gal16v8.ic42", 0x000, 0x117, CRC(bd9ad8c3) SHA1(50e00b0cf7d075f9daed0338bc336a74caa3b66b) )
+
+	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
+	ROM_LOAD( "r2_p0403_pal16r8a.ic29",    0x000, 0x104, BAD_DUMP CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) ) // not dumped, assumed to be the same as Double Dragon's
+	ROM_LOAD( "r3_p0403_pal16r8a.ic29",    0x000, 0x104, BAD_DUMP CRC(16379b0d) SHA1(5379560b0ec7c67cbe131a581a347b86395f34ac) ) // not dumped, assumed to be the same as Double Dragon's
+	ROM_LOAD( "r1_403_gal16v8.ic29",       0x000, 0x117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
 ROM_END
 
 } // anonymous namespace

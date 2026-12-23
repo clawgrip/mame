@@ -338,6 +338,9 @@ IC46->PAL16R6A 74LS393N 74LS368A 74LS373B1 |U||
                  resonator, 28 MHz and 16 MHz XTALs, the sound EPROM at IC6 (IC11 is empty), GALs 9150, 9250
                  and 9350, two banks of 8 DIP switches.
 
+    The paint dripping of the demo writes at 0x8f000, a page that no board uses: the decoder gives it to
+    the second half of a RAM area of the MOD 7/4 board.
+
     The operator card gives the DIP switches with switch n on bit n - 1 of each bank, as the program reads
     them, except that it swaps 2 and 3 lives. The game takes two buttons for each player, PULS 1 and 3 for
     player 1 and PULS 4 and 6 for player 2 on the connector.
@@ -411,6 +414,7 @@ IC46->PAL16R6A 74LS393N 74LS368A 74LS373B1 |U||
 
 #include "cpu/m68000/m68000.h"
 #include "cpu/z80/z80.h"
+#include "machine/gen_latch.h"
 #include "sound/okim6295.h"
 
 #include "screen.h"
@@ -427,33 +431,27 @@ protected:
 		driver_device(mconfig, type, tag),
 		m_maincpu(*this, "maincpu"),
 		m_screen(*this, "screen"),
-		m_gfxdecode(*this, "gfxdecode"),
 		m_mod51(*this, "mod51"),
 		m_mod7(*this, "mod7"),
 		m_mod9(*this, "mod9"),
-		m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG),
 		m_mod8(*this, "mod8")
 	{ }
 
 	required_device<cpu_device> m_maincpu;
 	required_device<screen_device> m_screen;
-	required_device<gfxdecode_device> m_gfxdecode;
 	required_device<gaelco_ms_mod51_device> m_mod51;
 	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<gaelco_ms_mod9_device> m_mod9;
-	memory_share_creator<u16> m_spriteram;
 
 	void cage(machine_config &config) ATTR_COLD;
 
 private:
 	required_device<gaelco_ms_mod8_device> m_mod8;
 
-	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	// the sprite board pulls IC9 pin 15 low for a sprite pixel and gives colour bit 3 as its priority line on pin 18,
 	// assumed on Splash and Xor World from World Rally (same MOD 5/1 GALs)
 	u32 ic9_cage(bool sprite, u8 color, u32) { return sprite ? ((1U << 15) | (BIT(color, 3) ? 0 : (1U << 18))) : 0; }
-	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 };
 
 
@@ -474,8 +472,6 @@ protected:
 
 	void cpu_board(machine_config &config, const XTAL &clock) ATTR_COLD;
 
-	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
-
 private:
 	// Big Karnak's sprite board keeps the priority line on pin 18 high: the bushes and rocks cover every sprite, as in
 	// the original game
@@ -490,8 +486,8 @@ public:
 	splash_ms_state(const machine_config &mconfig, device_type type, const char *tag) :
 		gaelco_ms_mod6_state(mconfig, type, tag),
 		m_subcpu(*this, "subcpu"),
+		m_sublatch(*this, "sublatch"),
 		m_bitmapram(*this, "bitmapram", 0x20000, ENDIANNESS_LITTLE),
-		m_bgdata(*this, "subcpu"),
 		m_subram(*this, "subram"),
 		m_subrom(*this, "subrom")
 	{ }
@@ -500,28 +496,22 @@ public:
 
 protected:
 	virtual void machine_start() override ATTR_COLD;
-	virtual void machine_reset() override ATTR_COLD;
 	virtual void video_start() override ATTR_COLD;
 
 private:
 	required_device<cpu_device> m_subcpu;
+	required_device<generic_latch_8_device> m_sublatch;
 	memory_share_creator<u8> m_bitmapram;
-	required_region_ptr<u8> m_bgdata;
 	required_memory_bank m_subram;
 	required_memory_bank m_subrom;
 
 	bitmap_ind16 m_background;
-	u8 m_subcmd = 0;
 
 	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 	void sub_map(address_map &map) ATTR_COLD;
 	void sub_portmap(address_map &map) ATTR_COLD;
 
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
-	u8 frommain_command_r();
-	void to_subcpu_0x400004_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	void sub_rambankselect_w(u8 data);
-	void sub_rombankselect_w(u8 data);
 };
 
 
@@ -550,8 +540,6 @@ private:
 
 	void wrallym_map(address_map &map) ATTR_COLD;
 	void oki_map(address_map &map) ATTR_COLD;
-
-	void okim6295_bankswitch_w(u8 data);
 };
 
 
@@ -571,7 +559,6 @@ private:
 
 	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 
-	u8 sprite_byte(offs_t offset) const;
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	// the sprite board pulls IC9 pin 15 low for a sprite pixel; its priority line on pin 18 is kept low
 	u32 ic9_cage(bool sprite, u8, u32) { return sprite ? ((1U << 15) | (1U << 18)) : 0; }
@@ -587,119 +574,43 @@ void gaelco_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool
 	x8 = BIT(color, 7);
 }
 
-u32 gaelco_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
-{
-	m_mod51->draw(m_mod7->sprite_bitmap(cliprect), cliprect, *m_gfxdecode->gfx(0));
-	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
-
-	return 0;
-}
-
-void gaelco_ms_mod6_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
-{
-	switch (select)
-	{
-	case 0x8: // MOD 9/2 palette
-		space.install_readwrite_handler(start, start + 0xfff,
-				read16sm_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_r)), write16s_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_w)));
-		break;
-
-	case 0x9: // MOD 51 sprite list
-		space.install_ram(start, start + 0x7ff, m_spriteram.target());
-		break;
-
-	case 0xa: // MOD 7 registers
-		space.install_readwrite_handler(start, start + 0x00f,
-				read16sm_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_r)), write16s_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_w)));
-		break;
-
-	// MOD 7 RAM areas 0-2, pin 12 is A12; pages that no board uses get area 1 with pin 12 high, which the paint dripping
-	// of Splash's demo writes at 0x8f000
-	case 0xb:
-	case 0xc:
-	case 0xd:
-	{
-		u8 const area = select - 0xb;
-		offs_t const base = BIT(lines, 0) << 11;
-		space.install_readwrite_handler(start, end,
-				read16sm_delegate(*this, [this, area, base] (offs_t offset) -> u16 { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
-				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { m_mod7->write_ram(area, base | offset, data, mem_mask); }, "mod7_ram_w"));
-		break;
-	}
-
-	case 0xf: // MOD 9/2, A1-A3
-		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
-				read16sm_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_r)), write16s_delegate(*m_mod9, FUNC(gaelco_ms_mod9_device_base::io16_w)));
-		break;
-	}
-}
-
 
 void splash_ms_state::machine_start()
 {
-	m_subram->configure_entries(0, 8, &m_bitmapram[0], 0x4000);
-	m_subrom->configure_entries(0, 0x80, &m_bgdata[0], 0x8000);
+	gaelco_ms_mod6_state::machine_start();
 
-	save_item(NAME(m_subcmd));
-}
-
-void splash_ms_state::machine_reset()
-{
-	m_subcmd = 0;
-	m_subram->set_entry(0);
-	m_subrom->set_entry(0);
+	m_subram->configure_entries(0, 8, m_bitmapram.target(), 0x4000);
+	m_subrom->configure_entries(0, 0x80, memregion("subcpu")->base(), 0x8000);
 }
 
 void splash_ms_state::video_start()
 {
+	gaelco_ms_mod6_state::video_start();
+
 	m_screen->register_screen_bitmap(m_background);
 }
 
 u32 splash_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	// the pixels of the background board take the place of layer 2
+	// the pixels of the background board take the place of layer 2, with the fifth colour line high
 	for (int y = cliprect.top(); y <= cliprect.bottom(); y++)
 	{
 		u16 *const dst = &m_background.pix(y);
 
 		for (int x = cliprect.left(); x <= cliprect.right(); x++)
-			dst[x] = m_bitmapram[(y * 512) + x] + 0x100;
+			dst[x] = 0x100 | m_bitmapram[(y * 512) + x];
 	}
 
-	m_mod51->draw(m_mod7->sprite_bitmap(cliprect), cliprect, *m_gfxdecode->gfx(0));
-	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase(), &m_background);
+	m_mod7->mix(bitmap, cliprect, &m_background);
 
 	return 0;
 }
 
 void splash_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	gaelco_ms_mod6_state::mod6_install(space, start, end, select, lines);
-
 	// the command latch of the COMP MOD-C board, at A1-A3 = 2 of the MOD 9/2 area
 	if (select == 0xf)
-		space.install_write_handler(start + 0x004, start + 0x005, 0, 0xff0, 0, write16s_delegate(*this, FUNC(splash_ms_state::to_subcpu_0x400004_w)));
-}
-
-u8 splash_ms_state::frommain_command_r()
-{
-	return m_subcmd;
-}
-
-void splash_ms_state::to_subcpu_0x400004_w(offs_t offset, u16 data, u16 mem_mask)
-{
-	// no IRQ, subcpu just polls this
-	m_subcmd = data;
-}
-
-void splash_ms_state::sub_rambankselect_w(u8 data)
-{
-	m_subram->set_entry(data & 0x7);
-}
-
-void splash_ms_state::sub_rombankselect_w(u8 data)
-{
-	m_subrom->set_entry(data & 0x7f);
+		space.install_write_handler(start + 0x005, start + 0x005, 0, 0xff0, 0, write8smo_delegate(*m_sublatch, FUNC(generic_latch_8_device::write)));
 }
 
 void splash_ms_state::sub_map(address_map &map)
@@ -712,15 +623,16 @@ void splash_ms_state::sub_map(address_map &map)
 void splash_ms_state::sub_portmap(address_map &map)
 {
 	map.global_mask(0xff);
-	map(0x01, 0x01).w(FUNC(splash_ms_state::sub_rambankselect_w)); // banking for 0x4000-0x7fff RAM
-	map(0x02, 0x02).w(FUNC(splash_ms_state::sub_rombankselect_w)); // banking for 0x8000-0xffff ROM
-
-	map(0x03, 0x03).r(FUNC(splash_ms_state::frommain_command_r));
+	map(0x01, 0x01).lw8(NAME([this] (u8 data) { m_subram->set_entry(data & 0x07); }));
+	map(0x02, 0x02).lw8(NAME([this] (u8 data) { m_subrom->set_entry(data & 0x7f); }));
+	map(0x03, 0x03).r(m_sublatch, FUNC(generic_latch_8_device::read)); // polled
 }
 
 
 void wrally_ms_state::machine_start()
 {
+	gaelco_ms_state::machine_start();
+
 	m_prgbank->configure_entry(0, memregion("maincpu")->base());
 	m_prgbank->configure_entry(1, memregion("maincpu")->base() + 0x100000);
 	m_prgbank->set_entry(0);
@@ -729,17 +641,12 @@ void wrally_ms_state::machine_start()
 	m_okibank->configure_entries(0, 16, memregion("oki")->base(), 0x10000);
 }
 
-void wrally_ms_state::okim6295_bankswitch_w(u8 data)
-{
-	m_okibank->set_entry(data & 0x0f);
-}
-
 void wrally_ms_state::wrallym_map(address_map &map)
 {
 	map(0x000000, 0x01ffff).bankr(m_prgbank);
 	map(0x020000, 0x0fffff).rom().region("maincpu", 0x20000).nopw(); // the sprite hiding loop at 0x3e84 can run past the start of the sprite list
 
-	map(0x100000, 0x1007ff).ram().share(m_spriteram);
+	map(0x100000, 0x1007ff).rw(m_mod51, FUNC(gaelco_ms_mod51_device::list_r), FUNC(gaelco_ms_mod51_device::list_w));
 
 	map(0x200000, 0x200fff).rw(m_mod9, FUNC(gaelco_ms_mod9_device_base::palette_r), FUNC(gaelco_ms_mod9_device_base::palette_w));
 
@@ -756,7 +663,7 @@ void wrally_ms_state::wrallym_map(address_map &map)
 	map(0x400004, 0x400005).lr16(NAME([this] () -> u16 { return m_wheel->read() * 0x0101; }));
 
 	map(0x600081, 0x600081).mirror(0x100).rw(m_oki, FUNC(okim6295_device::read), FUNC(okim6295_device::write));
-	map(0x600101, 0x600101).w(FUNC(wrally_ms_state::okim6295_bankswitch_w));
+	map(0x600101, 0x600101).lw8(NAME([this] (u8 data) { m_okibank->set_entry(data & 0x0f); }));
 	map(0xff0000, 0xffffff).ram();
 }
 
@@ -766,12 +673,6 @@ void wrally_ms_state::oki_map(address_map &map)
 	map(0x30000, 0x3ffff).bankr(m_okibank);
 }
 
-
-u8 ironball_ms_state::sprite_byte(offs_t offset) const
-{
-	offs_t const address = bitswap<11>(offset, 9, 10, 8, 7, 6, 5, 4, 3, 2, 1, 0);
-	return m_spriteram[address >> 1] >> (BIT(address, 0) ? 0 : 8);
-}
 
 void ironball_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
 {
@@ -784,8 +685,6 @@ void ironball_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bo
 
 void ironball_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
-	gaelco_ms_mod6_state::mod6_install(space, start, end, select, lines);
-
 	// program RAM sockets, A16 and A17 from the decoder; their size is unknown, 128 KB holds the copy
 	if (select == 0x6)
 		space.install_ram(start, end, &m_program_ram[((BIT(lines, 0) << 16) | (start & 0xffff)) >> 1]);
@@ -1040,35 +939,13 @@ static INPUT_PORTS_START( ironballm )
 INPUT_PORTS_END
 
 
-static const gfx_layout tiles16x16x4_layout =
-{
-	16, 16,
-	RGN_FRAC(1, 1),
-	4,
-	{ 0, 8, 16, 24 },
-	{ STEP8(0, 1), STEP8(512, 1) },
-	{ STEP16(0, 32) },
-	16 * 16 * 4
-};
-
-static GFXDECODE_START( gfx_gaelco_ms )
-	GFXDECODE_ENTRY( "sprites", 0, tiles16x16x4_layout, 0x200, 16 )
-GFXDECODE_END
-
-static GFXDECODE_START( gfx_bigkarnkm )
-	GFXDECODE_ENTRY( "sprites", 0, tiles16x16x4_layout, 0x200, 32 )
-GFXDECODE_END
-
-
 void gaelco_ms_state::cage(machine_config &config)
 {
 	// video hardware
 	SCREEN(config, m_screen);
 	m_screen->set_raw(28_MHz_XTAL / 4, 464, 0, 384, 264, 0, 240); // the timing of the 9250 GAL on the MOD 9/2 board
-	m_screen->set_screen_update(FUNC(gaelco_ms_state::screen_update));
+	m_screen->set_screen_update(m_mod7, FUNC(gaelco_ms_mod7_device::screen_update));
 	m_screen->set_palette(m_mod9);
-
-	GFXDECODE(config, m_gfxdecode, m_mod9, gfx_gaelco_ms);
 
 	SPEAKER(config, "mono").front_center();
 
@@ -1083,15 +960,15 @@ void gaelco_ms_state::cage(machine_config &config)
 
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
-	m_mod7->set_timing(m_mod9);
+	m_mod7->set_mod51(m_mod51);
+	m_mod7->set_video_board(m_mod9);
 	m_mod7->set_ic9_cage(FUNC(gaelco_ms_state::ic9_cage));
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod9);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod9);
+	m_mod51->set_video_board(m_mod9);
 	m_mod51->set_list(256, 0x400, true);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
 	m_mod51->set_sprite_callback(FUNC(gaelco_ms_state::sprite_cb));
 }
 
@@ -1102,7 +979,10 @@ void gaelco_ms_mod6_state::cpu_board(machine_config &config, const XTAL &clock)
 	GAELCO_MS_MOD61_DECODER(config, m_mod6);
 	m_mod6->set_space(m_maincpu, AS_PROGRAM);
 	m_mod6->set_rom("maincpu");
-	m_mod6->set_install_callback(FUNC(gaelco_ms_mod6_state::mod6_install));
+	m_mod6->set_palette_board(m_mod9);
+	m_mod6->set_sprite_board(m_mod51);
+	m_mod6->set_tile_board(m_mod7);
+	m_mod6->set_sound_board(m_mod9);
 }
 
 void gaelco_ms_mod6_state::xorworldm(machine_config &config)
@@ -1123,7 +1003,6 @@ void gaelco_ms_mod6_state::bigkarnkm(machine_config &config)
 	cage(config);
 	m_mod9->irq_callback().set_inputline(m_maincpu, 6);
 	m_screen->set_raw(28_MHz_XTAL / 4, 448, 0, 320, 264, 0, 240); // the timing of the 9248 GAL
-	m_gfxdecode->set_info(gfx_bigkarnkm);
 	m_mod7->set_ic9_cage(FUNC(gaelco_ms_mod6_state::bigkarnkm_ic9_cage));
 }
 
@@ -1136,6 +1015,8 @@ void splash_ms_state::splashm(machine_config &config)
 	Z80(config, m_subcpu, 12_MHz_XTAL / 2); // divider not verified
 	m_subcpu->set_addrmap(AS_PROGRAM, &splash_ms_state::sub_map);
 	m_subcpu->set_addrmap(AS_IO, &splash_ms_state::sub_portmap);
+
+	GENERIC_LATCH_8(config, m_sublatch);
 
 	cage(config);
 	m_screen->set_screen_update(FUNC(splash_ms_state::screen_update));
@@ -1165,7 +1046,7 @@ void ironball_ms_state::ironballm(machine_config &config)
 
 	cage(config);
 	m_mod7->set_ic9_cage(FUNC(ironball_ms_state::ic9_cage));
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
+	m_mod51->set_list(256, 0x200, true);
 	m_mod51->set_sprite_callback(FUNC(ironball_ms_state::sprite_cb));
 }
 
@@ -1284,7 +1165,7 @@ ROM_START( xorworldm )
 	ROM_LOAD32_BYTE( "mod_8-2_27c512.ic18", 0x100002, 0x10000, CRC(7015d8ff) SHA1(83d40ef2ca1cf8dfb2229b8f47c08a303b8490ea) )
 	ROM_LOAD32_BYTE( "mod_8-2_27c512.ic11", 0x100003, 0x10000, CRC(93373f1f) SHA1(06718a09c76060914a1b2a4c57d0328a9f59eb99) )
 
-	ROM_REGION( 0x40000, "sprites", ROMREGION_ERASEFF | ROMREGION_INVERT )
+	ROM_REGION( 0x40000, "mod51", ROMREGION_ERASEFF | ROMREGION_INVERT )
 	ROM_LOAD32_BYTE( "mod_5-1_27c512.ic3",  0x00003, 0x10000, CRC(26b2181e) SHA1(03cc280a4e9d9d8ac1c04da7d90c684d83fc2444) )
 	ROM_LOAD32_BYTE( "mod_5-1_27c512.ic12", 0x00002, 0x10000, CRC(b2bdb8d1) SHA1(eeace8dc4e6c192ad7b2f53cd01fcc2e92125f35) )
 	ROM_LOAD32_BYTE( "mod_5-1_27c512.ic18", 0x00001, 0x10000, CRC(d0c7a07b) SHA1(698883f2a91a34c802c1bc9a86bec0a77f4de7fe) )
@@ -1340,12 +1221,13 @@ ROM_START( xorworldm )
 	ROM_FILL( 0x14d, 0x01, 0x03 )
 	ROM_FILL( 0x156, 0x01, 0x02 )
 
+	ROM_REGION( 0x117, "mod9:encoder", 0 )
+	ROM_LOAD( "mod_9-2_gal16v8.ic42", 0x000, 0x117, CRC(ac8a5e11) SHA1(cbe68b38e0bce978722753a3feeafad9dcf05d25) )
+
 	ROM_REGION( 0x117, "plds", ROMREGION_ERASE00 )
 	ROM_LOAD( "mod_5-1_52fx_gal16v8.ic8",  0x0000, 0x117, CRC(f3d686c9) SHA1(6bc1bd40f49663e776c0d40b2f146338a2057097) )
 	ROM_LOAD( "mod_5-1_51fx_gal16v8.ic9",  0x0000, 0x117, CRC(0070e8b9) SHA1(8a3ef9445599dc88c001a919e01f47844eec81eb) )
-	ROM_LOAD( "mod_6-1_palce16v8.ic13",    0x0000, 0x117, NO_DUMP )
-	ROM_LOAD( "mod_9-2_gal16v8.ic42",      0x0000, 0x117, BAD_DUMP CRC(d62f0a0d) SHA1(76bd995c8b71b12b752ed517d87a78e55a8bab00) ) // Bruteforced
-	ROM_LOAD( "mod_51-3_503_gal16v8.ic46", 0x0000, 0x117, NO_DUMP )
+	ROM_LOAD( "mod_6-1_palce16v8.ic13",    0x0000, 0x117, BAD_DUMP CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) ) // not dumped, assumed to be the same as Splash's
 ROM_END
 
 ROM_START( xorworldma )
@@ -1379,7 +1261,7 @@ ROM_START( xorworldma )
 	ROM_LOAD32_BYTE( "mod_8-2_27c512.ic18", 0x100002, 0x10000, CRC(7015d8ff) SHA1(83d40ef2ca1cf8dfb2229b8f47c08a303b8490ea) )
 	ROM_LOAD32_BYTE( "mod_8-2_27c512.ic11", 0x100003, 0x10000, CRC(93373f1f) SHA1(06718a09c76060914a1b2a4c57d0328a9f59eb99) )
 
-	ROM_REGION( 0x40000, "sprites", ROMREGION_ERASEFF | ROMREGION_INVERT )
+	ROM_REGION( 0x40000, "mod51", ROMREGION_ERASEFF | ROMREGION_INVERT )
 	ROM_LOAD32_BYTE( "mod_5-1_27c512.ic3",  0x00003, 0x10000, CRC(26b2181e) SHA1(03cc280a4e9d9d8ac1c04da7d90c684d83fc2444) )
 	ROM_LOAD32_BYTE( "mod_5-1_27c512.ic12", 0x00002, 0x10000, CRC(b2bdb8d1) SHA1(eeace8dc4e6c192ad7b2f53cd01fcc2e92125f35) )
 	ROM_LOAD32_BYTE( "mod_5-1_27c512.ic18", 0x00001, 0x10000, CRC(d0c7a07b) SHA1(698883f2a91a34c802c1bc9a86bec0a77f4de7fe) )
@@ -1435,12 +1317,13 @@ ROM_START( xorworldma )
 	ROM_FILL( 0x14d, 0x01, 0x03 )
 	ROM_FILL( 0x156, 0x01, 0x02 )
 
+	ROM_REGION( 0x117, "mod9:encoder", 0 )
+	ROM_LOAD( "mod_9-2_gal16v8.ic42", 0x000, 0x117, CRC(ac8a5e11) SHA1(cbe68b38e0bce978722753a3feeafad9dcf05d25) )
+
 	ROM_REGION( 0x117, "plds", ROMREGION_ERASE00 )
 	ROM_LOAD( "mod_5-1_52fx_gal16v8.ic8",  0x0000, 0x117, CRC(f3d686c9) SHA1(6bc1bd40f49663e776c0d40b2f146338a2057097) )
 	ROM_LOAD( "mod_5-1_51fx_gal16v8.ic9",  0x0000, 0x117, CRC(0070e8b9) SHA1(8a3ef9445599dc88c001a919e01f47844eec81eb) )
-	ROM_LOAD( "mod_6-1_palce16v8.ic13",    0x0000, 0x117, NO_DUMP )
-	ROM_LOAD( "mod_9-2_gal16v8.ic42",      0x0000, 0x117, BAD_DUMP CRC(d62f0a0d) SHA1(76bd995c8b71b12b752ed517d87a78e55a8bab00) ) // Bruteforced
-	ROM_LOAD( "mod_51-3_503_gal16v8.ic46", 0x0000, 0x117, NO_DUMP )
+	ROM_LOAD( "mod_6-1_palce16v8.ic13",    0x0000, 0x117, BAD_DUMP CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) ) // not dumped, assumed to be the same as Splash's
 ROM_END
 
 ROM_START( bigkarnkm )
@@ -1457,7 +1340,7 @@ ROM_START( bigkarnkm )
 	ROM_LOAD( "snd_ka.ic6",           0x000000, 0x010000, CRC(48a66be8) SHA1(0ca8e4ef5b5e257d56afda6946c5f2a0712917a3) )
 	ROM_LOAD( "snd_ka.ic11",          0x010000, 0x020000, CRC(8e53a6b8) SHA1(5082bbcb042216a6d58c654a52c98d75df700ac8) )
 
-	ROM_REGION( 0x200000, "sprites", ROMREGION_ERASEFF | ROMREGION_INVERT ) // on the MOD 5/1 board, code bits 12-13 select the sockets: bank 0 (IC3, IC12, IC18, IC24) is empty
+	ROM_REGION( 0x200000, "mod51", ROMREGION_ERASEFF | ROMREGION_INVERT ) // on the MOD 5/1 board, code bits 12-13 select the sockets: bank 0 (IC3, IC12, IC18, IC24) is empty
 	ROM_LOAD32_BYTE( "5_ka.ic4",      0x080003, 0x020000, CRC(2bee07ea) SHA1(afd8769955314768db894e4e98f65422fc0dbb4f) )
 	ROM_LOAD32_BYTE( "5_ka.ic13",     0x080002, 0x020000, CRC(d55e3024) SHA1(71c84a76b08f8983f65ac4b99430eeb30dc3f8ea) )
 	ROM_LOAD32_BYTE( "5_ka.ic19",     0x080001, 0x020000, CRC(fc682c21) SHA1(c3fa9907fbe276bc4b74b79dda52713e702e441c) )
@@ -1494,12 +1377,13 @@ ROM_START( bigkarnkm )
 	ROM_REGION( 0x157, "mod9:timing", 0 ) // on MOD 9/2 board
 	ROM_LOAD( "snd_9248_gal20v8-25lp.ic18", 0x000, 0x157, CRC(13123ce6) SHA1(85b012d706021963899ad3bc6d29fbe50d8433ab) )
 
+	ROM_REGION( 0x117, "mod9:encoder", 0 )
+	ROM_LOAD( "snd_9148_gal16v8-25hb1.ic42", 0x000, 0x117, CRC(65e89f3d) SHA1(58f392598094547896ed7871626282136f00a120) )
+
 	ROM_REGION( 0x117, "plds", 0 )
-	ROM_LOAD( "51_p0503_pal16r6acn.ic46",     0x000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) ) // matches one of the Euro League Modular System PALs
 	ROM_LOAD( "5_5148_gal16v8-25lnc.ic9",     0x000, 0x117, CRC(86f8b803) SHA1(8dc5117344c95a81ec6f856e5063f521dc428f19) )
 	ROM_LOAD( "5_5248_gal16v8-25lnc.ic8",     0x000, 0x117, CRC(fff0d91b) SHA1(e8e60087af4f4c1c53a63956c5ff8af917b1a293) )
 	ROM_LOAD( "cpu_606_gal16v8-25hb1.ic13",   0x000, 0x117, CRC(6fc7e412) SHA1(b9512d597bb9cec765b8caf26a51e7e4ed5d07b3) )
-	ROM_LOAD( "snd_9148_gal16v8-25hb1.ic42",  0x000, 0x117, CRC(65e89f3d) SHA1(58f392598094547896ed7871626282136f00a120) )
 ROM_END
 
 ROM_START( splashm )
@@ -1543,7 +1427,7 @@ ROM_START( splashm )
 	ROM_LOAD32_BYTE( "8_sp_818.ic18", 0x200002, 0x20000, CRC(ae62a832) SHA1(f825a186e25a1c292aa6f880055341ec14373c0b) ) // 111xxxxxxxxxxxxxx = 0xFF
 	ROM_LOAD32_BYTE( "8_sp_811.ic11", 0x200003, 0x20000, CRC(02e474b4) SHA1(11446655cb73ec4961339fa4ee41200f8b2b81d3) ) // 111xxxxxxxxxxxxxx = 0xFF
 
-	ROM_REGION( 0x080000, "sprites", ROMREGION_ERASEFF | ROMREGION_INVERT ) // on the MOD 5/1 board
+	ROM_REGION( 0x080000, "mod51", ROMREGION_ERASEFF | ROMREGION_INVERT ) // on the MOD 5/1 board
 	ROM_LOAD32_BYTE( "5-1_sp_524.ic24", 0x00000, 0x10000, CRC(841c24c1) SHA1(70cb26033999f8184c51849e00bfcb2270f646e8) )
 	ROM_LOAD32_BYTE( "5-1_sp_518.ic18", 0x00001, 0x10000, CRC(499cb813) SHA1(4d22e58530ff8a85b7ffc8ae1ab5986215986b49) )
 	ROM_LOAD32_BYTE( "5-1_sp_512.ic12", 0x00002, 0x10000, CRC(8cb0b132) SHA1(894f84b6a8171ed8c22298ebf1303da020f747ee) )
@@ -1556,15 +1440,16 @@ ROM_START( splashm )
 	ROM_REGION( 0x157, "mod9:timing", 0 ) // on MOD 9/2 board
 	ROM_LOAD( "snd_9-2_9250_gal20v8as.ic18", 0x000, 0x157, CRC(d123dec1) SHA1(e68b91467924d3f94aa0495feeeeeee273a8b443) )
 
+	ROM_REGION( 0x117, "mod9:encoder", 0 )
+	ROM_LOAD( "snd_9-2_9150_gal16v8as.ic42", 0x000, 0x117, BAD_DUMP CRC(ac8a5e11) SHA1(cbe68b38e0bce978722753a3feeafad9dcf05d25) ) // not dumped, assumed to be the same as World Rally's 91FL
+
 	// the decoder GAL of the MOD 9/2 board (IC10, 9350) isn't dumped, assumed to be the same as on the other boards
 
 	ROM_REGION( 0x117, "plds", 0 )
 	ROM_LOAD( "5-1_5150_gal16v8as.ic9",      0x000, 0x117, CRC(0070e8b9) SHA1(8a3ef9445599dc88c001a919e01f47844eec81eb) )
 	ROM_LOAD( "5-1_5250_gal16v8as.ic8",      0x000, 0x117, CRC(f3d686c9) SHA1(6bc1bd40f49663e776c0d40b2f146338a2057097) )
-	ROM_LOAD( "51-3_503_gal16v8.ic46",       0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
 	ROM_LOAD( "cpu1_6-1_605_gal16v8as.ic13", 0x000, 0x117, CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) )
 	ROM_LOAD( "cpu2_c_c50_gal16v8as.ic10",   0x000, 0x117, CRC(0ebc7cd7) SHA1(95f0cba1f588920634b5f09b85197474201d9aed) )
-	ROM_LOAD( "snd_9-2_9150_gal16v8as.ic42", 0x000, 0x117, NO_DUMP )
 ROM_END
 
 ROM_START( splashma )
@@ -1608,7 +1493,7 @@ ROM_START( splashma )
 	ROM_LOAD32_BYTE( "8_sp_818.ic18", 0x200002, 0x20000, CRC(ae62a832) SHA1(f825a186e25a1c292aa6f880055341ec14373c0b) ) // 111xxxxxxxxxxxxxx = 0xFF
 	ROM_LOAD32_BYTE( "8_sp_811.ic11", 0x200003, 0x20000, CRC(02e474b4) SHA1(11446655cb73ec4961339fa4ee41200f8b2b81d3) ) // 111xxxxxxxxxxxxxx = 0xFF
 
-	ROM_REGION( 0x80000, "sprites", ROMREGION_ERASEFF | ROMREGION_INVERT ) // on the MOD 5/1 board
+	ROM_REGION( 0x80000, "mod51", ROMREGION_ERASEFF | ROMREGION_INVERT ) // on the MOD 5/1 board
 	ROM_LOAD32_BYTE( "5-1_sp_524.ic24", 0x00000, 0x10000, CRC(841c24c1) SHA1(70cb26033999f8184c51849e00bfcb2270f646e8) )
 	ROM_LOAD32_BYTE( "5-1_sp_518.ic18", 0x00001, 0x10000, CRC(499cb813) SHA1(4d22e58530ff8a85b7ffc8ae1ab5986215986b49) )
 	ROM_LOAD32_BYTE( "5-1_sp_512.ic12", 0x00002, 0x10000, CRC(8cb0b132) SHA1(894f84b6a8171ed8c22298ebf1303da020f747ee) )
@@ -1621,15 +1506,16 @@ ROM_START( splashma )
 	ROM_REGION( 0x157, "mod9:timing", 0 ) // on MOD 9/2 board
 	ROM_LOAD( "snd_9-2_9250_gal20v8as.ic18", 0x000, 0x157, CRC(d123dec1) SHA1(e68b91467924d3f94aa0495feeeeeee273a8b443) )
 
+	ROM_REGION( 0x117, "mod9:encoder", 0 )
+	ROM_LOAD( "snd_9-2_9150_gal16v8as.ic42", 0x000, 0x117, BAD_DUMP CRC(ac8a5e11) SHA1(cbe68b38e0bce978722753a3feeafad9dcf05d25) ) // not dumped, assumed to be the same as World Rally's 91FL
+
 	// the decoder GAL of the MOD 9/2 board (IC10, 9350) isn't dumped, assumed to be the same as on the other boards
 
 	ROM_REGION( 0x117, "plds", 0 )
 	ROM_LOAD( "5-1_5150_gal16v8as.ic9",      0x000, 0x117, CRC(0070e8b9) SHA1(8a3ef9445599dc88c001a919e01f47844eec81eb) )
 	ROM_LOAD( "5-1_5250_gal16v8as.ic8",      0x000, 0x117, CRC(f3d686c9) SHA1(6bc1bd40f49663e776c0d40b2f146338a2057097) )
-	ROM_LOAD( "51-3_503_gal16v8.ic46",       0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
 	ROM_LOAD( "cpu1_6-1_605_gal16v8as.ic13", 0x000, 0x117, CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) )
 	ROM_LOAD( "cpu2_c_c50_gal16v8as.ic10",   0x000, 0x117, CRC(0ebc7cd7) SHA1(95f0cba1f588920634b5f09b85197474201d9aed) )
-	ROM_LOAD( "snd_9-2_9150_gal16v8as.ic42", 0x000, 0x117, NO_DUMP )
 ROM_END
 
 ROM_START( wrallym )
@@ -1694,7 +1580,7 @@ ROM_START( wrallym )
 	ROM_LOAD32_BYTE( "mod_8-2_ned_hf_27c1001.ic17",       0x280002, 0x20000, CRC(b3ae8c46) SHA1(f37bbd8ac5a3e0b3a3419ef9cf7bea5fe9600c77) )
 	ROM_LOAD32_BYTE( "mod_8-2_ned_he_27c1001.ic10",       0x280003, 0x20000, CRC(9f90fa11) SHA1(f5ebebb8e9cab802193ebd61449ca922ed9db380) )
 
-	ROM_REGION( 0x80000, "sprites", ROMREGION_ERASEFF | ROMREGION_INVERT )
+	ROM_REGION( 0x80000, "mod51", ROMREGION_ERASEFF | ROMREGION_INVERT )
 	ROM_LOAD32_BYTE( "mod_5-1_mov_la_23-11_27c512.ic3",  0x000003, 0x010000, CRC(8a5f3713) SHA1(73a8ccebfe55daf17ab91cc57cdca866477ba09f) )
 	ROM_LOAD32_BYTE( "mod_5-1_mov_lb_23-11_27c512.ic12", 0x000002, 0x010000, CRC(a410e537) SHA1(f15a8f9f3951a428decd7ebf64881e8dcd959060) )
 	ROM_LOAD32_BYTE( "mod_5-1_mov_lc_23-11_27c512.ic18", 0x000001, 0x010000, CRC(94551ca4) SHA1(bc72f092be9646b89f2c7d304a7e8b87d91b9f31) )
@@ -1714,12 +1600,13 @@ ROM_START( wrallym )
 	ROM_REGION( 0x157, "mod9:timing", 0 ) // on MOD 9/2 board
 	ROM_LOAD( "mod_9-2_92fl_gal20v8as.ic18", 0x000, 0x157, BAD_DUMP CRC(d123dec1) SHA1(e68b91467924d3f94aa0495feeeeeee273a8b443) ) // not dumped, assumed to be the same as Splash's 9250
 
+	ROM_REGION( 0x117, "mod9:encoder", 0 )
+	ROM_LOAD( "mod_9-2_91fl_gal16v8as.u42", 0x000, 0x117, CRC(ac8a5e11) SHA1(cbe68b38e0bce978722753a3feeafad9dcf05d25) )
+
 	ROM_REGION( 0x117, "plds", ROMREGION_ERASE00 )
-	ROM_LOAD( "mod_51-1_p0503_pal16r6a.ic46",   0x0000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
 	ROM_LOAD( "mod_5-1_52fx_gal16v8.ic8",       0x0000, 0x117, CRC(f3d686c9) SHA1(6bc1bd40f49663e776c0d40b2f146338a2057097) )
 	ROM_LOAD( "mod_5-1_51fx_gal16v8.ic9",       0x0000, 0x117, CRC(0070e8b9) SHA1(8a3ef9445599dc88c001a919e01f47844eec81eb) )
 	ROM_LOAD( "mod_6-esp-2_16fl_gal16v8as.u20", 0x0000, 0x117, CRC(fe9294d1) SHA1(e64539a5e661acc21fe040a1a478a63ea9bf7ab8) )
-	ROM_LOAD( "mod_9-2_91fl_gal16v8as.u42",     0x0000, 0x117, CRC(ac8a5e11) SHA1(cbe68b38e0bce978722753a3feeafad9dcf05d25) )
 	ROM_LOAD( "aud_oki_gal16v8as.bin",          0x0000, 0x117, NO_DUMP )
 ROM_END
 
@@ -1821,7 +1708,7 @@ ROM_START( ironballm )
 	ROM_LOAD32_BYTE( "mod_8-2_m3_27c512.ic18",   0x100002, 0x10000, CRC(232223c4) SHA1(3a0568ef407101bfe569c272828d1a0e0a786401) )
 	ROM_LOAD32_BYTE( "mod_8-2_m4_27c512.ic11",   0x100003, 0x10000, CRC(d55d9325) SHA1(ce95b277344daf7c6431f251a40c560a914a2b1f) )
 
-	ROM_REGION( 0x80000, "sprites", ROMREGION_INVERT ) // on the MOD 51/3 board
+	ROM_REGION( 0x80000, "mod51", ROMREGION_INVERT ) // on the MOD 51/3 board
 	ROM_LOAD32_BYTE( "mod_51-3_bola_543_27c010.ic40", 0x00000, 0x20000, CRC(fb2e2199) SHA1(b1f2ba4f6e717b57b6f86feadfc0ba09efb8178c) )
 	ROM_LOAD32_BYTE( "mod_51-3_bola_542_27c010.ic41", 0x00001, 0x20000, CRC(d4539e9f) SHA1(723939ee30cccc3f232dfd2471bc645e39ae2fd4) )
 	ROM_LOAD32_BYTE( "mod_51-3_bola_541_27c010.ic42", 0x00002, 0x20000, CRC(8302cded) SHA1(c910d07033a817d2c3fb1ea44c34bdebbaf13dbb) )
@@ -1834,10 +1721,11 @@ ROM_START( ironballm )
 	ROM_REGION( 0x157, "mod9:timing", 0 ) // on the MOD 9/2 board
 	ROM_LOAD( "mod_9-2_system_2_9250_gal20v8.ic18", 0x000, 0x157, BAD_DUMP CRC(d123dec1) SHA1(e68b91467924d3f94aa0495feeeeeee273a8b443) ) // not dumped, assumed to be the same as Splash's 9250
 
+	ROM_REGION( 0x117, "mod9:encoder", 0 )
+	ROM_LOAD( "mod_9-2_system_2_9150_gal16v8.ic42", 0x000, 0x117, BAD_DUMP CRC(ac8a5e11) SHA1(cbe68b38e0bce978722753a3feeafad9dcf05d25) ) // not dumped, assumed to be the same as World Rally's 91FL
+
 	ROM_REGION( 0x117, "plds", 0 )
 	ROM_LOAD( "mod_6_esp_16fl_gal16v8.bin",         0x000, 0x117, BAD_DUMP CRC(fe9294d1) SHA1(e64539a5e661acc21fe040a1a478a63ea9bf7ab8) ) // not dumped, assumed to be the same as World Rally's 16FL
-	ROM_LOAD( "mod_51-3_503_gal16v8.ic46",          0x000, 0x117, BAD_DUMP CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) ) // not dumped, assumed to be the same as the other boards' 503
-	ROM_LOAD( "mod_9-2_system_2_9150_gal16v8.ic42", 0x000, 0x117, NO_DUMP )
 ROM_END
 
 } // anonymous namespace

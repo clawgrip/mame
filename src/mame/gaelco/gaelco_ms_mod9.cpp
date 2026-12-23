@@ -14,10 +14,11 @@
 
     Video timing: a GAL20V8 (IC18, labelled 92 and the game code) decodes
     counters into the blanking and the composite sync, see
-    gaelco_ms_timing.cpp. Euro League's GAL gives the 256 x 224 picture of
+    gaelco_ms_video.cpp. Euro League's GAL gives the 256 x 224 picture of
     its original game, Big Karnak's the 320 pixels wide one of its original
     game; Splash's and World Rally's give 384 x 240, 16 pixels wider than
-    their original games.
+    their original games. Another GAL (IC42, a GAL16V8 labelled 91 and the
+    game code) gives the palette banks.
 
     The sound CPU memory map comes from a GAL16V8 (IC10, labelled 93 and
     the game code), the same logic on every dumped board. Deduced from its
@@ -51,8 +52,6 @@
     program acknowledges it.
 
     TODO:
-    - what IC42 (GAL16V8 labelled 91 and the game code) does; its equations
-      differ from game to game
     - the mix levels, taken from the drivers of the original games
 
 ***************************************************************************/
@@ -107,25 +106,27 @@ ROM_START( gaelco_ms_mod9 )
 ROM_END
 
 
-gaelco_ms_mod9_device_base::gaelco_ms_mod9_device_base(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock) :
+gaelco_ms_mod9_device_base::gaelco_ms_mod9_device_base(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock, u8 ym_count) :
 	device_t(mconfig, type, tag, owner, clock),
 	device_mixer_interface(mconfig, *this),
 	device_palette_interface(mconfig, *this),
-	device_gaelco_ms_timing_interface(mconfig, *this),
-	m_opl(*this, "opl"),
-	m_opn(*this, "opn%u", 1U),
-	m_msm(*this, "msm"),
+	device_gaelco_ms_video_interface(mconfig, *this, 0),
+	device_gaelco_ms_board_interface(mconfig, *this),
 	m_cpu(*this, "cpu"),
+	m_msm(*this, "msm"),
 	m_soundlatch(*this, "soundlatch"),
 	m_screen(*this, finder_base::DUMMY_TAG),
 	m_rom(*this, DEVICE_SELF),
 	m_timing(*this, "timing"),
+	m_encoder(*this, "encoder"),
 	m_decoder(*this, "decoder"),
 	m_ram(*this, "ram", 0x800, ENDIANNESS_LITTLE),
 	m_view(*this, "view"),
 	m_irq_cb(*this),
 	m_in_cb(*this, 0xff),
+	m_ym_count(ym_count),
 	m_palette_ram{ },
+	m_control(0),
 	m_adpcm_data(0),
 	m_adpcm_high(false)
 {
@@ -153,6 +154,7 @@ void gaelco_ms_mod9_device_base::device_add_mconfig(machine_config &config)
 void gaelco_ms_mod9_device_base::device_start()
 {
 	set_timing_from_gal(*m_screen, clock() / 4, m_timing.target(), m_timing.bytes());
+	set_palette_banks_from_gal(m_encoder.target(), m_encoder.bytes(), 0x07);
 	build_decoder();
 	m_screen->register_vblank_callback(vblank_state_delegate(&gaelco_ms_mod9_device_base::screen_vblank, this));
 
@@ -166,11 +168,6 @@ void gaelco_ms_mod9_device_base::device_reset()
 {
 	control_w(0);
 	m_irq_cb(0);
-}
-
-void gaelco_ms_mod9_device_base::device_post_load()
-{
-	m_view.select(m_control & 0x0f);
 }
 
 
@@ -233,7 +230,7 @@ void gaelco_ms_mod9_device_base::build_decoder()
 				case SEL_YM2:
 				{
 					u32 const which = select[write] - SEL_YM1;
-					if (which && !m_opn[1])
+					if (which >= m_ym_count)
 						break;
 					if (write)
 					{
@@ -264,6 +261,38 @@ void gaelco_ms_mod9_device_base::build_decoder()
 					break;
 				}
 			}
+		}
+	}
+}
+
+
+void gaelco_ms_mod9_device_base::board_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
+{
+	// the registers take A1-A3
+	if (space.data_width() == 16)
+	{
+		if (select == 0x8)
+		{
+			space.install_readwrite_handler(start, start + 0xfff,
+					read16sm_delegate(*this, FUNC(gaelco_ms_mod9_device_base::palette_r)), write16s_delegate(*this, FUNC(gaelco_ms_mod9_device_base::palette_w)));
+		}
+		else
+		{
+			space.install_readwrite_handler(start, end, 0x0f, 0, 0,
+					read16sm_delegate(*this, FUNC(gaelco_ms_mod9_device_base::io16_r)), write16s_delegate(*this, FUNC(gaelco_ms_mod9_device_base::io16_w)));
+		}
+	}
+	else
+	{
+		if (select == 0x8)
+		{
+			space.install_readwrite_handler(start, end,
+					read8sm_delegate(*this, FUNC(gaelco_ms_mod9_device_base::palette8_r)), write8sm_delegate(*this, FUNC(gaelco_ms_mod9_device_base::palette8_w)));
+		}
+		else
+		{
+			space.install_readwrite_handler(start, end, 0x0f, 0, 0,
+					read8sm_delegate(*this, FUNC(gaelco_ms_mod9_device_base::io_r)), write8sm_delegate(*this, FUNC(gaelco_ms_mod9_device_base::io_w)));
 		}
 	}
 }
@@ -335,19 +364,6 @@ void gaelco_ms_mod9_device_base::update_pen(offs_t entry)
 }
 
 
-u8 gaelco_ms_mod9_device_base::ym_r(u32 which, offs_t offset)
-{
-	return m_opl ? m_opl->read(offset & 1) : m_opn[which]->read(offset & 1);
-}
-
-void gaelco_ms_mod9_device_base::ym_w(u32 which, offs_t offset, u8 data)
-{
-	if (m_opl)
-		m_opl->write(offset & 1, data);
-	else
-		m_opn[which]->write(offset & 1, data);
-}
-
 void gaelco_ms_mod9_device_base::control_w(u8 data)
 {
 	m_control = data;
@@ -380,7 +396,8 @@ void gaelco_ms_mod9_device_base::screen_vblank(screen_device &screen, bool vblan
 // YM3812 version
 
 gaelco_ms_mod9_device::gaelco_ms_mod9_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
-	gaelco_ms_mod9_device_base(mconfig, GAELCO_MS_MOD9, tag, owner, clock)
+	gaelco_ms_mod9_device_base(mconfig, GAELCO_MS_MOD9, tag, owner, clock, 1),
+	m_opl(*this, "opl")
 {
 }
 
@@ -392,11 +409,22 @@ void gaelco_ms_mod9_device::device_add_mconfig(machine_config &config)
 	m_opl->add_route(ALL_OUTPUTS, *this, 0.80);
 }
 
+u8 gaelco_ms_mod9_device::ym_r(u32 which, offs_t offset)
+{
+	return m_opl->read(offset & 1);
+}
+
+void gaelco_ms_mod9_device::ym_w(u32 which, offs_t offset, u8 data)
+{
+	m_opl->write(offset & 1, data);
+}
+
 
 // YM2203 version, on Euro League's board
 
 gaelco_ms_mod9_ym2203_device::gaelco_ms_mod9_ym2203_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
-	gaelco_ms_mod9_device_base(mconfig, GAELCO_MS_MOD9_YM2203, tag, owner, clock)
+	gaelco_ms_mod9_device_base(mconfig, GAELCO_MS_MOD9_YM2203, tag, owner, clock, 2),
+	m_opn(*this, "opn%u", 1U)
 {
 }
 
@@ -408,4 +436,14 @@ void gaelco_ms_mod9_ym2203_device::device_add_mconfig(machine_config &config)
 	m_opn[0]->add_route(ALL_OUTPUTS, *this, 0.40);
 	YM2203(config, m_opn[1], 16_MHz_XTAL / 4); // divider not verified
 	m_opn[1]->add_route(ALL_OUTPUTS, *this, 0.40);
+}
+
+u8 gaelco_ms_mod9_ym2203_device::ym_r(u32 which, offs_t offset)
+{
+	return m_opn[which]->read(offset & 1);
+}
+
+void gaelco_ms_mod9_ym2203_device::ym_w(u32 which, offs_t offset, u8 data)
+{
+	m_opn[which]->write(offset & 1, data);
 }

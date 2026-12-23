@@ -274,9 +274,6 @@ public:
 		, m_mod6(*this, "mod6")
 		, m_mod7(*this, "mod7")
 		, m_mod8(*this, "mod8")
-		, m_screen(*this, "screen")
-		, m_gfxdecode(*this, "gfxdecode")
-		, m_spriteram(*this, "spriteram", 0x800, ENDIANNESS_BIG)
 	{ }
 
 	void tokim(machine_config &config) ATTR_COLD;
@@ -289,22 +286,14 @@ private:
 	required_device<gaelco_ms_mod61_decoder_device> m_mod6;
 	required_device<gaelco_ms_mod7_device> m_mod7;
 	required_device<gaelco_ms_mod8_device> m_mod8;
-	required_device<screen_device> m_screen;
-
-	required_device<gfxdecode_device> m_gfxdecode;
-	memory_share_creator<u16> m_spriteram;
 
 	enum : u8 { LAYER_BK1, LAYER_BK2, LAYER_TEXT };
 
-	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	// the cage pulls IC9 pin 16 low for a sprite pixel
 	u32 ic9_cage(bool sprite, u8, u32) { return sprite ? (1U << 16) : 0; }
 
-	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
-
 	void tokim_map(address_map &map) ATTR_COLD;
-	void mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines) ATTR_COLD;
 };
 
 void toki_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8)
@@ -315,55 +304,9 @@ void toki_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &
 	x8 = BIT(~color, 7);
 }
 
-uint32_t toki_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
-{
-	m_mod51->draw(m_mod7->sprite_bitmap(cliprect), cliprect, *m_gfxdecode->gfx(0));
-	m_mod7->mix(bitmap, cliprect, m_gfxdecode->gfx(0)->colorbase());
-
-	return 0;
-}
-
 void toki_ms_state::tokim_map(address_map &map)
 {
 	map(0x0a0000, 0x0a005f).nopw(); // scrollram left-over?
-}
-
-void toki_ms_state::mod6_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
-{
-	switch (select)
-	{
-	case 0x8: // MOD 21/1 palette
-		space.install_readwrite_handler(start, start + 0x3ff,
-				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::green_red_w)));
-		space.install_readwrite_handler(start + 0x400, start + 0x7ff,
-				read8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_r)), write8sm_delegate(*m_mod21, FUNC(gaelco_ms_mod21_device::blue_w)));
-		break;
-
-	case 0x9: // MOD 51 sprite list
-		space.install_ram(start, start + 0x7ff, m_spriteram.target());
-		break;
-
-	case 0xa: // MOD 7 registers
-		space.install_readwrite_handler(start, start + 0x00f,
-				read16sm_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_r)), write16s_delegate(*m_mod7, FUNC(gaelco_ms_mod7_device::regs_w)));
-		break;
-
-	case 0xb: // MOD 7 RAM: second background and text layers, first background layer; pin 12 is A12
-	case 0xc:
-	{
-		u8 const area = select - 0xb;
-		offs_t const base = BIT(lines, 0) << 11;
-		space.install_readwrite_handler(start, end,
-				read16sm_delegate(*this, [this, area, base] (offs_t offset) -> u16 { return m_mod7->read_ram(area, base | offset); }, "mod7_ram_r"),
-				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { m_mod7->write_ram(area, base | offset, data, mem_mask); }, "mod7_ram_w"));
-		break;
-	}
-
-	case 0xf: // MOD 1, A1-A3
-		space.install_readwrite_handler(start, end, 0x00000f, 0, 0,
-				read16sm_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r)), write16s_delegate(*m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_w)));
-		break;
-	}
 }
 
 static INPUT_PORTS_START( tokim )
@@ -420,29 +363,11 @@ static INPUT_PORTS_START( tokim )
 INPUT_PORTS_END
 
 
-static const gfx_layout tiles16x16x4_layout =
-{
-	16,16,
-	RGN_FRAC(1,1),
-	4,
-	{ 0,8,16,24 },
-	{ 0,1,2,3,4,5,6,7, 512,513,514,515,516,517,518,519 },
-	{ STEP16(0,32) },
-	16 * 16 * 4
-};
-
-
-static GFXDECODE_START( gfx_toki_ms )
-	GFXDECODE_ENTRY( "sprites", 0, tiles16x16x4_layout, 0x000, 16 )
-GFXDECODE_END
-
-
 void toki_ms_state::tokim(machine_config &config)
 {
 	// basic machine hardware
 	M68000(config, m_maincpu, 20_MHz_XTAL / 2);
 	m_maincpu->set_addrmap(AS_PROGRAM, &toki_ms_state::tokim_map);
-	m_maincpu->set_vblank_int("screen", FUNC(toki_ms_state::irq1_line_assert));
 
 	GAELCO_MS_MOD61_DECODER(config, m_mod6);
 	m_mod6->set_space(m_maincpu, AS_PROGRAM);
@@ -450,38 +375,37 @@ void toki_ms_state::tokim(machine_config &config)
 	m_mod6->set_eproms(5, 0x00000, 0x20000);
 	m_mod6->set_eproms(6, 0x20000, 0x20000);
 	m_mod6->set_eproms(4, 0x40000, 0x20000);
-	m_mod6->set_install_callback(FUNC(toki_ms_state::mod6_install));
+	m_mod6->set_palette_board(m_mod21);
+	m_mod6->set_sprite_board(m_mod51);
+	m_mod6->set_tile_board(m_mod7);
+	m_mod6->set_sound_board(m_mod1);
 	m_mod6->irq_ack().set_inputline(m_maincpu, 1, CLEAR_LINE);
 
 	// video hardware
-	SCREEN(config, m_screen);
-	m_screen->set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 16, 240); // MOD 21/1 PROMs 201 and 202
-	m_screen->set_screen_update(FUNC(toki_ms_state::screen_update));
-	m_screen->set_palette(m_mod21);
-
-	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_toki_ms);
+	screen_device &screen(SCREEN(config, "screen"));
+	screen.set_raw(20_MHz_XTAL / 4, 320, 0, 256, 266, 16, 240); // MOD 21/1 PROMs 201 and 202
+	screen.set_screen_update(m_mod7, FUNC(gaelco_ms_mod7_device::screen_update));
+	screen.screen_vblank().set_inputline(m_maincpu, 1, ASSERT_LINE);
+	screen.set_palette(m_mod21);
 
 	GAELCO_MS_MOD21(config, m_mod21, 20_MHz_XTAL);
-	m_mod21->set_screen(m_screen);
+	m_mod21->set_screen(screen);
 
 	// the program writes registers 6 and 7 with no scroll, and sets bit 0 of register 4 to put the first background
 	// layer in front of the second one, which IC9 takes inverted on pin 18; register 6 holds 51 where Shadow Warriors'
 	// program writes 53 (see gaelco_ms_mod7.cpp), and the text layer is corrected to the position of the original game
 	GAELCO_MS_MOD7(config, m_mod7);
 	m_mod7->set_mod8(m_mod8);
-	m_mod7->set_timing(m_mod21);
-	m_mod7->set_layer_color_base(LAYER_BK1, 0x200);
-	m_mod7->set_layer_color_base(LAYER_BK2, 0x300);
+	m_mod7->set_mod51(m_mod51);
+	m_mod7->set_video_board(m_mod21);
 	m_mod7->set_scroll_correction(LAYER_TEXT, -2);
-	m_mod7->set_layer_color_base(LAYER_TEXT, 0x100);
 	m_mod7->set_ic9_cage(FUNC(toki_ms_state::ic9_cage));
 	m_mod7->set_ic9_register_input(18, 4, 0, true);
 
 	GAELCO_MS_MOD8(config, m_mod8).set_palette(m_mod21);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod21);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
+	m_mod51->set_video_board(m_mod21);
 	m_mod51->set_sprite_callback(FUNC(toki_ms_state::sprite_cb));
 
 	// sound hardware
@@ -516,7 +440,7 @@ ROM_START( tokim )
 	ROM_REGION( 0x20, "mod1:prom", 0 )
 	ROM_LOAD( "1_10110_82s123.ic20", 0x00, 0x20, CRC(e26e680a) SHA1(9bbe30e98e952a6113c64e1171330153ddf22ce7) )
 
-	ROM_REGION( 0x100000, "sprites", ROMREGION_ERASEFF | ROMREGION_INVERT ) // sprites (same rom subboard type as galpanic_ms.cpp)
+	ROM_REGION( 0x100000, "mod51", ROMREGION_ERASEFF | ROMREGION_INVERT ) // sprites (same type of ROM sub board as galpanic_ms.cpp)
 	ROM_LOAD32_BYTE( "5_tk_501.ic3",   0x000003, 0x010000, CRC(c3cd26b6) SHA1(20d5a68eada4150642365dd61c699b7771de5372) )
 	ROM_LOAD32_BYTE( "5_tk_505.ic12",  0x000002, 0x010000, CRC(ec096351) SHA1(10417266c2280b2d9c301423d8c41ed73d9654c9) )
 	ROM_LOAD32_BYTE( "5_tk_509.ic18",  0x000001, 0x010000, CRC(a1a4ef7b) SHA1(92aad84f14f8257477920012bd1fe033ec96301b) )
@@ -567,8 +491,7 @@ ROM_START( tokim )
 	ROM_REGION( 0x117, "plds", 0 )
 	ROM_LOAD( "5_5140_palce16v8h-25pc.ic9",  0x000, 0x117, CRC(5268473b) SHA1(44a454f6f77ff877b0a75ba3ad93240f1072e7a2) )
 	ROM_LOAD( "5_5240_palce16v8h-25pc.ic8",  0x000, 0x117, CRC(8bda1d44) SHA1(9ca1c44286d0f467fdc8bba97189dd64998fe5cb) )
-	ROM_LOAD( "6_604_gal16v8-20hb1.ic13",    0x000, 0x117, NO_DUMP )
-	ROM_LOAD( "51_503_palce16v8h-25pc.ic46", 0x000, 0x117, CRC(11470ea1) SHA1(cfcafbcc7e55be717348f895df61e144fdd0cc9b) )
+	ROM_LOAD( "6_604_gal16v8-20hb1.ic13",    0x000, 0x117, BAD_DUMP CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) ) // not dumped, assumed to be the same as Twin Cobra's
 
 	ROM_REGION( 0x200, "mod21", 0 ) // on MOD 21/1 board
 	ROM_LOAD( "21_201_82s129.ic4",    0x0000, 0x100, CRC(2697da58) SHA1(e62516b886ff6e204b718e5f0c6ce2712e4b7fc5) )

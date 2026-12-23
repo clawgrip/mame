@@ -24,27 +24,29 @@
     IC9 (GAL16V8)   mixes the layers and the sprites
 
     The low byte of the code word goes straight to EPROM address lines
-    A3-A10. The layers that have no use for the fifth colour line and the
-    priority line keep them high.
+    A3-A10.
 
     IC9 picks the pixel of a layer or the one of the sprite board's line
     buffer. It takes the pen of layer 0 on pins 2-5 (bit 3 on pin 2), its
     priority line on pin 7, the fifth colour lines of layers 0 and 2 on pins
     8 and 9, and whether layers 2 and 1 have a pixel, a pen other than 15,
     on pins 1 and 6. Pins 12, 19 and 17 low show layers 0, 1 and 2, and none
-    of them the line buffer. The cage drives pins 13-18 where IC9 doesn't
-    and leaves the others high; the drivers say how, deduced from the
-    programs and the original games. On the SYSTEM 2 cages the sprite board
-    pulls pin 15 low for a sprite pixel and gives its priority line on pin
-    18, and the IC9s show from the top: layer 1; the pens of layer 0 over
-    the sprites whose priority line is high, only in the tiles with the
-    priority line (1-7 on Big Karnak, 8-15 on Splash and World Rally); the
-    sprites; layer 0 where its pen isn't 0; layer 2. The cages with a MOD
-    21/1 board take the sprite pixel to pin 14, 15 or 16; the drivers also
-    give the palette bases of their layers, which differ from game to game.
-    On Toki's and Automat's cages bit 0 of register 4 reaches pin 18
-    inverted: Toki's program sets it to put layer 0 in front of layer 1, and
-    Automat's writes the original game's priority bit there inverted.
+    of them the line buffer. Pins 13, 14 and 15 are the lines of the cage
+    that choose the palette bank, see gaelco_ms_video.cpp.
+
+    The cage drives pins 13-18 where IC9 doesn't and leaves the others high;
+    the drivers say how, deduced from the programs and the original games.
+    The sprite board pulls its palette line low for a sprite pixel, pin 14 on
+    Shadow Warriors and pin 15 on Automat and the SYSTEM 2 cages, or pin 16,
+    and IC9 the palette line, on Toki and Legend of Hero Tonma. On the SYSTEM
+    2 cages it also gives its priority line on pin 18, and the IC9s show from
+    the top: layer 1; the pens of layer 0 over the sprites whose priority
+    line is high, only in the tiles with the priority line (1-7 on Big
+    Karnak, 8-15 on Splash and World Rally); the sprites; layer 0 where its
+    pen isn't 0; layer 2. On Toki's and Automat's cages bit 0 of register 4
+    reaches pin 18 inverted: Toki's program sets it to put layer 0 in front
+    of layer 1, and Automat's writes the original game's priority bit there
+    inverted.
 
     Registers 0-1, 2-3 and 6-7 hold the X and Y scroll of the layers, which
     the counters run against. Fitted to the games, with no schematics: the
@@ -66,8 +68,7 @@
     positions: IC7, IC9, IC44, IC54, IC55 and IC59.
 
     TODO:
-    - what each cage drives on IC9, and where the palette bases of the cages
-      with a MOD 21/1 board come from
+    - what each cage drives on IC9
     - the layers of Toki, Automat and Legend of Hero Tonma that the drivers
       correct to the positions of the original games
     - what the other registers do
@@ -92,7 +93,6 @@ constexpr u32 LINES_HALVES = 0x001800; // A11 and A12
 constexpr u32 LINES_FLIP_BIT = 21;
 constexpr u32 LINES_COLOR_BIT = 23;
 constexpr u32 LINES_PRIORITY_BIT = 28;
-constexpr u32 LINES_UNUSED_HIGH = 0x18000000; // fifth colour line and priority
 
 // RAM area or layer 0, 1 or 2 as the PLDs take it
 constexpr u32 select_code(u32 which) { return (which + 1) % 3; }
@@ -107,16 +107,17 @@ constexpr u32 layer_pins(u32 code) { return (BIT(code, 1) << 23) | (BIT(code, 0)
 constexpr u32 IC9_OUTPUTS = make_bitmask<u32>(8) << 12;
 constexpr u32 IC9_CAGE = make_bitmask<u32>(6) << 13;
 
-// mixer table index: the pen of layer 0 in bits 0-3, its priority and fifth colour lines in bits 4 and 5, whether
-// layers 1 and 2 have a pixel in bits 6 and 7, the fifth colour line of layer 2 in bit 8, the colour of the sprite
-// pixel in bits 9-13, then no sprite pixel and the register input
-constexpr u32 MIX_SPRITE_SHIFT = 9;
+// mixer table index: the pen of layer 0 in bits 0-3, its priority line in bit 4, the fifth colour lines of the layers in
+// bits 5-7, whether layers 1 and 2 have a pixel in bits 8 and 9, the colour of the sprite pixel in bits 10-13, then no
+// sprite pixel and the register input
+constexpr u32 MIX_COLOR4_SHIFT = 5;
+constexpr u32 MIX_SPRITE_SHIFT = 10;
 constexpr u32 MIX_NO_SPRITE = 1 << 14;
 constexpr u32 MIX_REGISTER = 1 << 15;
 constexpr u32 MIX_ENTRIES = 1 << 16;
 
-// what IC9 shows
-enum : u8 { MIX_LAYER0, MIX_LAYER1, MIX_LAYER2, MIX_SPRITE, MIX_BLACK };
+// what IC9 shows, in the low byte of the table entries; the high byte is the palette bank
+enum : u8 { MIX_LAYER0, MIX_LAYER1, MIX_LAYER2, MIX_SPRITE };
 
 constexpr u16 NO_SPRITE = 0xffff;
 
@@ -132,8 +133,10 @@ DEFINE_DEVICE_TYPE(GAELCO_MS_MOD7, gaelco_ms_mod7_device, "gaelco_ms_mod7", "Gae
 gaelco_ms_mod7_device::gaelco_ms_mod7_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, GAELCO_MS_MOD7, tag, owner, clock),
 	device_video_interface(mconfig, *this),
+	device_gaelco_ms_board_interface(mconfig, *this),
 	m_mod8(*this, finder_base::DUMMY_TAG),
-	m_timing(*this, finder_base::DUMMY_TAG),
+	m_mod51(*this, finder_base::DUMMY_TAG),
+	m_video(*this, finder_base::DUMMY_TAG),
 	m_plds(*this, DEVICE_SELF),
 	m_ram(*this, "ram", RAM_WORDS * 2, ENDIANNESS_BIG),
 	m_layer{ },
@@ -153,7 +156,7 @@ gaelco_ms_mod7_device::gaelco_ms_mod7_device(const machine_config &mconfig, cons
 
 void gaelco_ms_mod7_device::device_start()
 {
-	if (!m_timing->device().started())
+	if (!m_video->device().started())
 		throw device_missing_dependencies();
 
 	start_ram();
@@ -167,9 +170,9 @@ void gaelco_ms_mod7_device::device_start()
 	for (u32 i = 0; i < m_layer.size(); i++)
 	{
 		int const delay = 12 + 2 * layer_code(i);
-		m_layer[i].scroll_x += m_timing->hblank_to_visible() + m_timing->tilemap_lead() - m_timing->origin_x() - delay;
+		m_layer[i].scroll_x += m_video->hblank_to_visible() + m_video->tilemap_lead() - m_video->origin_x() - delay;
 	}
-	m_scroll_y = m_timing->vsync_to_visible() - m_timing->origin_y() - 1;
+	m_scroll_y = m_video->vsync_to_visible() - m_video->origin_y() - 1;
 
 	save_item(NAME(m_regs));
 }
@@ -270,10 +273,10 @@ void gaelco_ms_mod7_device::start_formats()
 
 		layer_data &l = m_layer[i];
 		u32 const base = lines(0, 0, 0);
-		u32 const clear = (base & LINES_UNUSED_HIGH) | (l.gfx ? LINES_HALVES : 0);
+		u32 const halves = l.gfx ? LINES_HALVES : 0; // the 16x16 graphics elements hold the four quarters
 		for (u32 byte = 0; byte < 0x100; byte++)
 		{
-			l.code[byte] = lines(byte, 0, 0) & ~clear;
+			l.code[byte] = lines(byte, 0, 0) & ~halves;
 			l.attr_low[byte] = lines(0, byte, 0) ^ base;
 			l.attr_high[byte] = lines(0, 0, byte) ^ base;
 		}
@@ -285,16 +288,16 @@ void gaelco_ms_mod7_device::start_mixer()
 	gaelco_ms_gal const ic9(gaelco_ms_gal::type::GAL16V8_COMPLEX, &m_plds[0x200], 0x117, IC9_OUTPUTS, tag());
 	u32 const register_pin = m_ic9_register_pin ? (1U << m_ic9_register_pin) : 0;
 
-	m_mixer = make_unique_clear<u8 []>(MIX_ENTRIES);
+	m_mixer = make_unique_clear<u16 []>(MIX_ENTRIES);
 	for (u32 index = 0; index < MIX_ENTRIES; index++)
 	{
 		bool const sprite = !(index & MIX_NO_SPRITE);
-		u8 const color = BIT(index, MIX_SPRITE_SHIFT, 5);
+		u8 const color = BIT(index, MIX_SPRITE_SHIFT, 4);
 		if ((!sprite && color) || (!register_pin && (index & MIX_REGISTER)))
 			continue;
 
-		// pins 1-9 take index bits 7, 3-0, 6, 4, 5 and 8; the cage can drive its pins from the outputs of IC9
-		u32 const levels = (bitswap<9>(index, 8, 5, 4, 6, 0, 1, 2, 3, 7) << 1) | (IC9_OUTPUTS & ~register_pin) |
+		// pins 1-9 take index bits 9, 3-0, 8, 4, 5 and 7; the cage can drive its pins from the outputs of IC9
+		u32 const levels = (bitswap<9>(index, 7, 5, 4, 8, 0, 1, 2, 3, 9) << 1) | (IC9_OUTPUTS & ~register_pin) |
 				((index & MIX_REGISTER) ? register_pin : 0);
 		u32 pins = ic9.pins(levels);
 		u32 low = 0;
@@ -307,14 +310,16 @@ void gaelco_ms_mod7_device::start_mixer()
 			pins = ic9.pins(levels & ~low);
 		}
 
+		u8 shown = MIX_SPRITE;
 		if (!BIT(pins, 12))
-			m_mixer[index] = MIX_LAYER0;
+			shown = MIX_LAYER0;
 		else if (!BIT(pins, 19))
-			m_mixer[index] = MIX_LAYER1;
+			shown = MIX_LAYER1;
 		else if (!BIT(pins, 17))
-			m_mixer[index] = MIX_LAYER2;
-		else
-			m_mixer[index] = sprite ? MIX_SPRITE : MIX_BLACK; // a line buffer with no sprite pixel shows black
+			shown = MIX_LAYER2;
+
+		bool const color4 = (shown == MIX_SPRITE) || BIT(index, MIX_COLOR4_SHIFT + shown);
+		m_mixer[index] = (m_video->palette_bank(BIT(pins, 13, 3) | (color4 << 3)) << 8) | shown;
 	}
 }
 
@@ -327,8 +332,26 @@ TILE_GET_INFO_MEMBER(gaelco_ms_mod7_device::get_tile_info)
 	u16 const attr = m_ram[l.address[tile_index] | m_attr_line];
 	u32 const lines = l.code[code >> 8] ^ l.attr_low[attr & 0xff] ^ l.attr_high[attr >> 8];
 
-	tileinfo.set(l.gfx, m_mod8->tile((lines & LINES_ADDRESS) | ((code & 0xff) << 3)), (l.color_base >> 4) + BIT(lines, LINES_COLOR_BIT, 5), BIT(lines, LINES_FLIP_BIT, 2));
+	tileinfo.set(l.gfx, m_mod8->tile((lines & LINES_ADDRESS) | ((code & 0xff) << 3)), BIT(lines, LINES_COLOR_BIT, 5), BIT(lines, LINES_FLIP_BIT, 2));
 	tileinfo.category = BIT(lines, LINES_PRIORITY_BIT); // for IC9 pin 7
+}
+
+void gaelco_ms_mod7_device::board_install(address_space_installer &space, offs_t start, offs_t end, u8 select, u8 lines)
+{
+	if (select == 0xa)
+	{
+		space.install_readwrite_handler(start, start + 0x00f,
+				read16sm_delegate(*this, FUNC(gaelco_ms_mod7_device::regs_r)), write16s_delegate(*this, FUNC(gaelco_ms_mod7_device::regs_w)));
+	}
+	else if (select <= 0xd)
+	{
+		// the three RAM areas: A1-A11 come from the CPU and A12 from the decoder
+		u8 const area = select - 0xb;
+		offs_t const base = BIT(lines, 0) << 11;
+		space.install_readwrite_handler(start, end,
+				read16sm_delegate(*this, [this, area, base] (offs_t offset) -> u16 { return read_ram(area, base + (offset & 0x7ff)); }, "ram_r"),
+				write16s_delegate(*this, [this, area, base] (offs_t offset, u16 data, u16 mem_mask) { write_ram(area, base + (offset & 0x7ff), data, mem_mask); }, "ram_w"));
+	}
 }
 
 offs_t gaelco_ms_mod7_device::ram_address(u32 area, offs_t offset) const
@@ -357,15 +380,18 @@ tilemap_t &gaelco_ms_mod7_device::scroll(u32 layer)
 	return *l.tilemap;
 }
 
-bitmap_ind16 &gaelco_ms_mod7_device::sprite_bitmap(const rectangle &cliprect)
+u32 gaelco_ms_mod7_device::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	m_sprites.fill(NO_SPRITE, cliprect);
-	return m_sprites;
+	mix(bitmap, cliprect, nullptr);
+	return 0;
 }
 
-void gaelco_ms_mod7_device::mix(bitmap_ind16 &bitmap, const rectangle &cliprect, pen_t sprite_base, bitmap_ind16 const *layer2)
+void gaelco_ms_mod7_device::mix(bitmap_ind16 &bitmap, const rectangle &cliprect, bitmap_ind16 const *layer2)
 {
 	assert(m_mixer);
+
+	m_sprites.fill(NO_SPRITE, cliprect);
+	m_mod51->draw(m_sprites, cliprect);
 
 	tilemap_t &tilemap0 = scroll(0);
 	tilemap_t &tilemap1 = scroll(1);
@@ -376,15 +402,11 @@ void gaelco_ms_mod7_device::mix(bitmap_ind16 &bitmap, const rectangle &cliprect,
 	bitmap_ind16 const &pixmap2 = tilemap2.pixmap();
 	int const scrollx0 = tilemap0.scrollx(), scrollx1 = tilemap1.scrollx(), scrollx2 = tilemap2.scrollx();
 	u32 const width0 = tilemap0.width(), width1 = tilemap1.width(), width2 = tilemap2.width();
-	u16 const base0 = m_layer[0].color_base;
-	u16 const base2 = m_layer[2].color_base;
 	u32 const reg = (m_ic9_register_pin && (BIT(m_regs[m_ic9_register], m_ic9_register_bit) != m_ic9_register_inverted)) ? MIX_REGISTER : 0;
-	u8 const *const mixer = m_mixer.get();
+	u16 const *const mixer = m_mixer.get();
 
 	// a run of pixels at a time, in which no layer wraps around: the mixer table indices, then the pixels IC9 shows
-	u16 indices[MIX_RUN], blacks[MIX_RUN];
-	std::fill_n(blacks, MIX_RUN, m_mod8->palette().black_pen());
-
+	u16 indices[MIX_RUN];
 	for (int y = cliprect.top(); y <= cliprect.bottom(); y++)
 	{
 		u32 const row0 = (y + tilemap0.scrolly()) & (tilemap0.height() - 1);
@@ -403,23 +425,28 @@ void gaelco_ms_mod7_device::mix(bitmap_ind16 &bitmap, const rectangle &cliprect,
 			u16 const *const pixels0 = &row_pixels0[column0];
 			u8 const *const flags0 = &row_flags0[column0];
 			u16 const *const pixels1 = &row_pixels1[column1];
-			u16 const *const pixels2 = &row_pixels2[column2];
+			u16 const *const pixels2 = layer2 ? &layer2->pix(y, x) : &row_pixels2[column2];
 			u16 const *const sprites = &m_sprites.pix(y, x);
 			u16 *const dest = &bitmap.pix(y, x);
 
 			for (u32 i = 0; i < count; i++)
 			{
 				u16 const pixel0 = pixels0[i];
+				u16 const pixel1 = pixels1[i];
 				u16 const pixel2 = pixels2[i];
 				u16 const sprite = sprites[i];
-				indices[i] = (pixel0 & 0x0f) | ((flags0[i] & TILEMAP_PIXEL_CATEGORY_MASK) << 4) | (BIT(u16(pixel0 - base0), 8) << 5) |
-						(u32((pixels1[i] & 0x0f) != 0x0f) << 6) | (u32((pixel2 & 0x0f) != 0x0f) << 7) | (BIT(u16(pixel2 - base2), 8) << 8) |
-						((sprite == NO_SPRITE) ? MIX_NO_SPRITE : ((u16(sprite - sprite_base) & 0x1f0) << (MIX_SPRITE_SHIFT - 4))) | reg;
+				indices[i] = (pixel0 & 0x0f) | ((flags0[i] & TILEMAP_PIXEL_CATEGORY_MASK) << 4) |
+						(BIT(pixel0, 8) << 5) | (BIT(pixel1, 8) << 6) | (BIT(pixel2, 8) << 7) |
+						(u32((pixel1 & 0x0f) != 0x0f) << 8) | (u32((pixel2 & 0x0f) != 0x0f) << 9) |
+						((sprite == NO_SPRITE) ? MIX_NO_SPRITE : ((sprite & 0x0f0) << (MIX_SPRITE_SHIFT - 4))) | reg;
 			}
 
-			u16 const *const shown[] = { pixels0, pixels1, layer2 ? &layer2->pix(y, x) : pixels2, sprites, blacks };
+			u16 const *const sources[] = { pixels0, pixels1, pixels2, sprites };
 			for (u32 i = 0; i < count; i++)
-				dest[i] = shown[mixer[indices[i]]][i];
+			{
+				u16 const shown = mixer[indices[i]];
+				dest[i] = (shown & 0xff00) | (sources[shown & 0x00ff][i] & 0x00ff);
+			}
 
 			x += count;
 		}

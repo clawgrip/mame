@@ -64,16 +64,10 @@ public:
 		m_mod1(*this, "mod1"),
 		m_mod4(*this, "mod4"),
 		m_mod21(*this, "mod21"),
-		m_mod51(*this, "mod51"),
-		m_screen(*this, "screen"),
-		m_gfxdecode(*this, "gfxdecode"),
-		m_spriteram(*this, "spriteram")
+		m_mod51(*this, "mod51")
 	{ }
 
 	void badlandsm(machine_config &config) ATTR_COLD;
-
-protected:
-	virtual void machine_start() override ATTR_COLD;
 
 private:
 	required_device<cpu_device> m_maincpu;
@@ -82,19 +76,11 @@ private:
 	required_device<gaelco_ms_mod4_device> m_mod4;
 	required_device<gaelco_ms_mod21_device> m_mod21;
 	required_device<gaelco_ms_mod51_device> m_mod51;
-	required_device<screen_device> m_screen;
-	required_device<gfxdecode_device> m_gfxdecode;
-
-	required_shared_ptr<u16> m_spriteram;
-
-	u16 m_scroll[2]{};
 
 	void tile_cb(u16 data, u32 &code, u32 &color, u8 &flags);
 	void scroll_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	u8 sprite_byte(offs_t offset) const { return m_spriteram[offset >> 1] >> (BIT(offset, 0) ? 0 : 8); }
 	void sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bool &flipx, bool &flipy, bool &x8);
 	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
-	void vblank_irq(int state);
 	u16 irq_ack_r();
 	void irq_ack_w(u16 data);
 
@@ -102,24 +88,19 @@ private:
 };
 
 
-void badlands_ms_state::machine_start()
-{
-	save_item(NAME(m_scroll));
-}
-
-
 void badlands_ms_state::tile_cb(u16 data, u32 &code, u32 &color, u8 &flags)
 {
 	// x scroll bit 11 selects the bank of the tiles with bit 12 set, the EPROMs repeat the other ones
-	code = (data & 0x0fff) | (BIT(data, 12) << 13) | (BIT(m_scroll[0], 11) << 12);
+	code = (data & 0x0fff) | (BIT(data, 12) << 13) | (BIT(m_mod4->scrollx(), 11) << 12);
 	color = data >> 13;
 }
 
 void badlands_ms_state::scroll_w(offs_t offset, u16 data, u16 mem_mask)
 {
-	u16 const old = m_scroll[offset];
-	COMBINE_DATA(&m_scroll[offset]);
-	if (!offset && BIT(old ^ m_scroll[offset], 11))
+	// the program writes 0x1d3 and 0xfff7
+	u16 const old = m_mod4->scrollx();
+	m_mod4->scroll_w(offset, data, mem_mask);
+	if (BIT(old ^ m_mod4->scrollx(), 11))
 		m_mod4->mark_all_dirty();
 }
 
@@ -133,19 +114,10 @@ void badlands_ms_state::sprite_cb(u8 attr, u8 color, u32 &code, u32 &palette, bo
 
 uint32_t badlands_ms_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	// the program writes 0x1d3 and 0xfff7; X scroll bit 11 is a tile bank bit
-	m_mod4->set_scrollx(m_scroll[0] & 0x1ff);
-	m_mod4->set_scrolly(m_scroll[1]);
-	m_mod4->draw(screen, bitmap, cliprect);
-	m_mod51->draw(bitmap, cliprect, *m_gfxdecode->gfx(0));
+	m_mod4->draw(screen, bitmap, cliprect, TILEMAP_DRAW_OPAQUE);
+	m_mod51->draw(bitmap, cliprect);
 
 	return 0;
-}
-
-void badlands_ms_state::vblank_irq(int state)
-{
-	if (state)
-		m_maincpu->set_input_line(4, ASSERT_LINE);
 }
 
 u16 badlands_ms_state::irq_ack_r()
@@ -168,7 +140,7 @@ void badlands_ms_state::main_map(address_map &map)
 	map.unmap_value_high();
 
 	map(0x000000, 0x03ffff).rom();
-	map(0x400000, 0x4007ff).ram().share(m_spriteram);
+	map(0x400000, 0x4007ff).rw(m_mod51, FUNC(gaelco_ms_mod51_device::list_r), FUNC(gaelco_ms_mod51_device::list_w));
 	map(0x440000, 0x440003).w(FUNC(badlands_ms_state::scroll_w));
 	map(0xfd0000, 0xfd1fff).umask16(0x00ff).rw(m_eeprom, FUNC(eeprom_parallel_28xx_device::read), FUNC(eeprom_parallel_28xx_device::write));
 	map(0xfe0000, 0xfe0001).nopw(); // watchdog in the original game
@@ -176,8 +148,7 @@ void badlands_ms_state::main_map(address_map &map)
 	map(0xfe2000, 0xfe2fff).rw(FUNC(badlands_ms_state::irq_ack_r), FUNC(badlands_ms_state::irq_ack_w));
 	map(0xfe4000, 0xfe400f).rw(m_mod1, FUNC(gaelco_ms_mod1_device_base::host16_r), FUNC(gaelco_ms_mod1_device_base::host16_w));
 	map(0xfee000, 0xfee001).w(m_eeprom, FUNC(eeprom_parallel_28xx_device::unlock_write16));
-	map(0xffc000, 0xffc3ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::green_red_r), FUNC(gaelco_ms_mod21_device::green_red_w));
-	map(0xffc400, 0xffc7ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::blue_r), FUNC(gaelco_ms_mod21_device::blue_w));
+	map(0xffc000, 0xffc7ff).rw(m_mod21, FUNC(gaelco_ms_mod21_device::palette_r), FUNC(gaelco_ms_mod21_device::palette_w));
 	map(0xffe000, 0xffefff).rw(m_mod4, FUNC(gaelco_ms_mod4_device::vram_r), FUNC(gaelco_ms_mod4_device::vram_w));
 	map(0xfff000, 0xffffff).ram();
 }
@@ -239,22 +210,6 @@ static INPUT_PORTS_START( badlandsm )
 INPUT_PORTS_END
 
 
-static const gfx_layout sprite_layout =
-{
-	16, 16,
-	RGN_FRAC(1, 1),
-	4,
-	{ 0, 8, 16, 24 },
-	{ STEP8(0, 1), STEP8(16 * 32, 1) },
-	{ STEP16(0, 32) },
-	16 * 16 * 4
-};
-
-static GFXDECODE_START( gfx_badlands_ms )
-	GFXDECODE_ENTRY( "sprites", 0, sprite_layout, 0x100, 16 )
-GFXDECODE_END
-
-
 void badlands_ms_state::badlandsm(machine_config &config)
 {
 	// basic machine hardware
@@ -264,25 +219,23 @@ void badlands_ms_state::badlandsm(machine_config &config)
 	EEPROM_2816(config, m_eeprom).lock_after_write(true);
 
 	// video hardware
-	SCREEN(config, m_screen);
-	m_screen->set_raw(28_MHz_XTAL / 4, 450, 96, 434, 266, 16, 256); // MOD 21/1 PROMs 210 and 205
-	m_screen->set_screen_update(FUNC(badlands_ms_state::screen_update));
-	m_screen->screen_vblank().set(FUNC(badlands_ms_state::vblank_irq));
-	m_screen->set_palette(m_mod21);
-
-	GFXDECODE(config, m_gfxdecode, m_mod21, gfx_badlands_ms);
+	screen_device &screen(SCREEN(config, "screen"));
+	screen.set_raw(28_MHz_XTAL / 4, 450, 96, 434, 266, 16, 256); // MOD 21/1 PROMs 210 and 205
+	screen.set_screen_update(FUNC(badlands_ms_state::screen_update));
+	screen.screen_vblank().set_inputline(m_maincpu, 4, ASSERT_LINE);
+	screen.set_palette(m_mod21);
 
 	GAELCO_MS_MOD21(config, m_mod21, 28_MHz_XTAL);
-	m_mod21->set_screen(m_screen);
+	m_mod21->set_screen(screen);
 
 	GAELCO_MS_MOD51(config, m_mod51);
-	m_mod51->set_timing(m_mod21);
-	m_mod51->list_r().set([this] (offs_t offset) -> u8 { return sprite_byte(offset); });
+	m_mod51->set_video_board(m_mod21);
+	m_mod51->set_palette_line(1);
 	m_mod51->set_sprite_callback(FUNC(badlands_ms_state::sprite_cb));
 
 	GAELCO_MS_MOD4(config, m_mod4);
-	m_mod4->set_timing(m_mod21);
-	m_mod4->set_palette(m_mod21);
+	m_mod4->set_video_board(m_mod21);
+	m_mod4->set_palette_line(0);
 	m_mod4->set_tile_size(8);
 	m_mod4->set_layout(TILEMAP_SCAN_ROWS, 64, 32);
 	m_mod4->set_tile_callback(FUNC(badlands_ms_state::tile_cb));
@@ -318,7 +271,7 @@ ROM_START( badlandsm )
 	ROM_LOAD32_BYTE( "mod-4-3_ba_403.ic15",  0x00001, 0x20000, CRC(b27dc32a) SHA1(8e56a0a17d505e3a65a5d2c2c6314f21a4630485) )
 	ROM_LOAD32_BYTE( "mod-4-3_ba_404.ic14",  0x00000, 0x20000, CRC(263f474f) SHA1(86b6762bcc28117e65cb201c9bc5a12c3f350e46) )
 
-	ROM_REGION( 0xc0000, "sprites", ROMREGION_INVERT ) // on MODULAR SYSTEM 2 MOD 5/1 board: 16x8 motion objects 0-2047, 2048-3071, then pairs as 16x16
+	ROM_REGION( 0xc0000, "mod51", ROMREGION_INVERT ) // on MODULAR SYSTEM 2 MOD 5/1 board: 16x8 motion objects 0-2047, 2048-3071, then pairs as 16x16
 	ROM_LOAD32_BYTE( "mod-5-1_ba_503.ic3",   0x00003, 0x10000, CRC(4f3c9a22) SHA1(6ee806aaf663540902a372c04592d2e3030934aa) ) // xxxxxxxxxxxx1xxx = 0x00
 	ROM_LOAD32_BYTE( "mod-5-1_ba_512.ic12",  0x00002, 0x10000, CRC(352f2167) SHA1(dd4aea8450e42b6f70801bbb1091df63bffbe463) ) // xxxxxxxxxxxx1xxx = 0x00
 	ROM_LOAD32_BYTE( "mod-5-1_ba_518.ic18",  0x00001, 0x10000, CRC(834aa5ef) SHA1(0761110de2a27453fc654970f8a7540fcd2c2615) ) // xxxxxxxxxxxx1xxx = 0x00
@@ -336,11 +289,10 @@ ROM_START( badlandsm )
 	ROM_LOAD( "mod_21_1_210_82s129.ic4",       0x000, 0x100, CRC(d3e676aa) SHA1(241a9f9df88e8f796ca8c773ae7930f6e7ce4db8) )
 	ROM_LOAD( "mod_21_1_205_82s129.ic12",      0x100, 0x100, CRC(204a7aee) SHA1(322164134aa65c37a9389024f921364a81d13e88) )
 
-	ROM_REGION( 0x1000, "plds", ROMREGION_ERASEFF )
-	ROM_LOAD( "mod-6-1_cpu_604_gal16v8.ic13", 0x000, 0x117, NO_DUMP )
+	ROM_REGION( 0x117, "plds", ROMREGION_ERASEFF )
+	ROM_LOAD( "mod-6-1_cpu_604_gal16v8.ic13", 0x000, 0x117, BAD_DUMP CRC(45b8e164) SHA1(2e227ac5171ebf14e1d1f7214626ef4df0d5ae99) ) // not dumped, assumed to be the same as Twin Cobra's
 	ROM_LOAD( "mod-6-1_cpu_643_gal16v8.ic7",  0x000, 0x117, NO_DUMP )
 	ROM_LOAD( "mod-4-3_403_gal16v8.ic29",     0x000, 0x117, CRC(c136de93) SHA1(116f6d3b456d20621ab07a005c1421f57569915c) )
-	ROM_LOAD( "mod-51-1_50503_pal16r6.ic46",  0x000, 0x104, CRC(07eb86d2) SHA1(482eb325df5bc60353bac85412cf45429cd03c6d) )
 	ROM_LOAD( "mod-5-1_5143_gal16v8.ic9",     0x000, 0x117, CRC(2d9cf890) SHA1(b8e3bdfe8543a8729e0397166780036b074f4bc5) )
 	ROM_LOAD( "mod-5-1_5243_gal16v8.ic8",     0x000, 0x117, NO_DUMP )
 ROM_END

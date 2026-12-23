@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "gaelco_ms_timing.h"
+#include "gaelco_ms_video.h"
 
 #include "tilemap.h"
 
@@ -40,33 +40,40 @@ public:
 		m_rows = rows;
 		m_step = 1;
 	}
-	// the board whose video timing the scroll counters follow
-	template <typename T> void set_timing(T &&tag) { m_timing.set_tag(std::forward<T>(tag)); }
+	// the board with the video timing, which the scroll counters follow, and the palette
+	template <typename T> void set_video_board(T &&tag) { set_palette(tag); m_video.set_tag(std::forward<T>(tag)); }
+	// the palette line of the cage that the board pulls low, none if not set
+	void set_palette_line(u8 line) { m_palette_lines = 0x0f & ~(1 << line); }
 	// added to the scroll for the games whose pictures the fitted positions don't explain
 	void set_scroll_correction(int x, int y) { m_scroll_correction_x = x; m_scroll_correction_y = y; }
-	void set_color_base(u16 base) { m_color_base = base; }
-	void set_transparent_pen(int pen) { m_transparent_pen = pen; }
 	// boards without the front pen PROM: the pens drawn in front for the colours in the mask
 	void set_front_pens(u16 colors, u16 pens) { m_front_colors = colors; m_front_pens = pens; }
 	// for games that split the tile map entry differently
 	template <typename... T> void set_tile_callback(T &&... args) { m_tile_cb.set(std::forward<T>(args)...); }
 
-	// 16-bit hosts see whole entries, 8-bit hosts see the code and attribute bytes apart or in pairs
+	// the address line that selects the code or attribute byte of an entry for 8-bit hosts, and its level for the attribute
+	void set_byte_line(u8 line, u8 attr_level = 1) { m_byte_line = line; m_attr_level = attr_level; }
+
 	u16 vram_r(offs_t offset);
 	void vram_w(offs_t offset, u16 data, u16 mem_mask = ~0);
-	u8 code_r(offs_t offset);
-	void code_w(offs_t offset, u8 data);
-	u8 attr_r(offs_t offset);
-	void attr_w(offs_t offset, u8 data);
 	u8 vram8_r(offs_t offset);
 	void vram8_w(offs_t offset, u8 data);
 
+	// the X and Y scroll registers as words, or as bytes in the order X low, X high, Y low and Y high
+	void scroll_w(offs_t offset, u16 data, u16 mem_mask = ~0);
+	void scroll8_w(offs_t offset, u8 data) { scroll_w(BIT(offset, 1), data * 0x0101, BIT(offset, 0) ? 0xff00 : 0x00ff); }
+	// the same bytes for 16-bit hosts, the low ones on D8-D15
+	void scroll_swapped_w(offs_t offset, u16 data, u16 mem_mask = ~0) { scroll_w(offset, swapendian_int16(data), swapendian_int16(mem_mask)); }
+	u16 scrollx() const { return m_scroll[0]; }
+	u16 scrolly() const { return m_scroll[1]; }
+
 	void mark_all_dirty() { m_tilemap->mark_all_dirty(); }
-	// the values the game writes to the scroll registers
+	// for the games that keep the scroll values in RAM
 	void set_scroll_rows(u32 rows) { m_tilemap->set_scroll_rows(rows); }
 	void set_scrollx(int which, int value) { m_tilemap->set_scrollx(which, value + m_scroll_base_x); }
 	void set_scrollx(int value) { m_tilemap->set_scrollx(value + m_scroll_base_x); }
 	void set_scrolly(int value) { m_tilemap->set_scrolly(value + m_scroll_base_y); }
+	// the highest pen is transparent, the layer at the back needs TILEMAP_DRAW_OPAQUE
 	void draw(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect, u32 flags = 0, u8 priority = 0);
 
 protected:
@@ -74,11 +81,15 @@ protected:
 	virtual void device_start() override ATTR_COLD;
 
 private:
+	// the entry and the byte an 8-bit host addresses
+	offs_t entry(offs_t offset) const { return BIT(offset, 0, m_byte_line) | ((offset >> (m_byte_line + 1)) << m_byte_line); }
+	bool attribute(offs_t offset) const { return BIT(offset, m_byte_line) == m_attr_level; }
+
 	TILE_GET_INFO_MEMBER(get_tile_info);
 
 	required_region_ptr<u8> m_rom;
 	optional_region_ptr<u8> m_prom;
-	optional_device<device_gaelco_ms_timing_interface> m_timing;
+	optional_device<device_gaelco_ms_video_interface> m_video;
 	memory_share_creator<u16> m_ram;
 	tile_delegate m_tile_cb;
 	tilemap_mapper_delegate m_mapper_cb;
@@ -93,14 +104,17 @@ private:
 	u16 m_columns;
 	u16 m_rows;
 	u8 m_step;
-	u16 m_color_base;
-	int m_transparent_pen;
+	u8 m_byte_line;
+	u8 m_attr_level;
+	u8 m_palette_lines;
 	u16 m_front_colors;
 	u16 m_front_pens;
 	int m_scroll_correction_x;
 	int m_scroll_correction_y;
 	int m_scroll_base_x;
 	int m_scroll_base_y;
+
+	u16 m_scroll[2];
 };
 
 

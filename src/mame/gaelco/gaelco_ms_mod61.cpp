@@ -12,7 +12,7 @@
     (bits 0 and 1).
 
     With pin 18 low the code selects a part of the CPU board:
-      2  interrupt acknowledge, any access clears the request
+      2  interrupt acknowledge
       4  EPROMs IC26 and IC25
       5  EPROMs IC17 and IC8
       6  EPROMs IC20 and IC11
@@ -28,18 +28,14 @@
     development board (MOD 6-ESP) has the same decoder, with RAM sockets on
     code 6.
 
-    With pin 18 high the code selects a board on the bus: 8 the palette
-    (MOD 21/1, or MOD 9/2 in the SYSTEM 2 cages), 9 the sprites (MOD 51) and
-    15 the sound board (MOD 1 or MOD 9/2) in every game, the other codes the
-    tile boards. The upper lines seem to be the A12 and A13 the boards see:
-    Shadow Warriors' decoder takes the tile maps of two layers from pages
-    that differ only in pin 12. Pages that no board uses give code 3 on some
-    decoders and code 15 on others, where the MOD 1 board then answers. The
-    decoders of Big Karnak, Splash, Iron Balls and Xor World give them code
-    12 with pin 12 high, the second half of the MOD 7 board's area 1.
-
-    The device installs the parts of the CPU board and leaves the codes of
-    the boards on the bus to the driver.
+    With pin 18 high the code selects a board on the bus (see
+    gaelco_ms_bus.cpp). The upper lines seem to be the A12 and A13 the
+    boards see: Shadow Warriors' decoder takes the tile maps of two layers
+    from pages that differ only in pin 12. Pages that no board uses give
+    code 3 on some decoders and code 15 on others, where the MOD 1 board
+    then answers. The decoders of Big Karnak, Splash, Iron Balls and Xor
+    World give them code 12 with pin 12 high, the second half of the MOD 7
+    board's area 1.
 
     TODO:
     - what the boards on the bus decode of the address lines they get
@@ -55,27 +51,16 @@
 #include <bit>
 
 
-namespace {
-
-constexpr u8 SEL_IRQ_ACK = 0x2;
-constexpr u8 SEL_RAM = 0x7;
-constexpr u8 SEL_BUS = 0x8; // pin 18 high
-
-} // anonymous namespace
-
-
 DEFINE_DEVICE_TYPE(GAELCO_MS_MOD61_DECODER, gaelco_ms_mod61_decoder_device, "gaelco_ms_mod61_decoder", "Gaelco Modular System MOD 6/1 address decoder")
 
 
 gaelco_ms_mod61_decoder_device::gaelco_ms_mod61_decoder_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
-	device_t(mconfig, GAELCO_MS_MOD61_DECODER, tag, owner, clock),
+	gaelco_ms_decoder_device_base(mconfig, GAELCO_MS_MOD61_DECODER, tag, owner, clock),
 	m_space(*this, finder_base::DUMMY_TAG, -1, 16),
 	m_opcodes(*this, finder_base::DUMMY_TAG, -1, 16),
 	m_rom(*this, finder_base::DUMMY_TAG),
 	m_gal(*this, DEVICE_SELF),
 	m_ram(*this, "ram", 0x10000, ENDIANNESS_BIG),
-	m_install_cb(*this),
-	m_irq_ack_cb(*this),
 	m_eproms{ }
 {
 }
@@ -89,7 +74,7 @@ void gaelco_ms_mod61_decoder_device::set_eproms(u8 select, offs_t offset, offs_t
 
 void gaelco_ms_mod61_decoder_device::device_start()
 {
-	m_install_cb.resolve();
+	gaelco_ms_decoder_device_base::device_start();
 
 	for (eproms const &e : m_eproms)
 	{
@@ -115,37 +100,23 @@ void gaelco_ms_mod61_decoder_device::build(address_space &space, int pin1)
 {
 	// pins 12 and 15-19 are outputs, pins 13 and 14 inputs
 	gaelco_ms_gal const gal(gaelco_ms_gal::type::GAL16V8_COMPLEX, m_gal.target(), m_gal.bytes(), (1U << 12) | (make_bitmask<u32>(5) << 15), tag());
-	auto const outputs = [&gal, pin1] (offs_t page) -> u8
-	{
-		u32 const level1 = (pin1 < 0) ? BIT(page, 11) : pin1;
-		u32 const inputs = (level1 << 1) | (bitswap<8>(page, 3, 4, 5, 6, 7, 8, 9, 10) << 2) | (BIT(page, 2) << 11) | (BIT(page, 1) << 13) |
-				(BIT(page, 0) << 14);
-		u32 const pins = gal.pins(inputs);
-		return (BIT(pins, 15, 4) << 2) | (BIT(pins, 19) << 1) | BIT(pins, 12);
-	};
-
-	// runs of pages with the same outputs
-	offs_t start = 0;
-	u8 code = outputs(0);
-	for (offs_t page = 1; page <= 0x1000; page++)
-	{
-		u8 const next = (page < 0x1000) ? outputs(page) : code;
-		if ((page == 0x1000) || (next != code))
-		{
-			install(space, start << 12, (page << 12) - 1, code >> 2, code & 3);
-			start = page;
-			code = next;
-		}
-	}
+	scan_areas(0x1000, 0x1000,
+			[&gal, pin1] (u32 page) -> u8
+			{
+				u32 const level1 = (pin1 < 0) ? BIT(page, 11) : pin1;
+				u32 const inputs = (level1 << 1) | (bitswap<8>(page, 3, 4, 5, 6, 7, 8, 9, 10) << 2) | (BIT(page, 2) << 11) |
+						(BIT(page, 1) << 13) | (BIT(page, 0) << 14);
+				u32 const pins = gal.pins(inputs);
+				return bitswap<6>(pins, 18, 17, 16, 15, 19, 12);
+			},
+			[this, &space] (offs_t start, offs_t end, u8 outputs) { install(space, start, end, outputs >> 2, outputs & 3); });
 }
-
 
 void gaelco_ms_mod61_decoder_device::install(address_space &space, offs_t start, offs_t end, u8 select, u8 lines)
 {
 	if (select == SEL_IRQ_ACK)
 	{
-		space.install_read_handler(start, end, read16smo_delegate(*this, FUNC(gaelco_ms_mod61_decoder_device::irq_ack_r)));
-		space.install_write_handler(start, end, write16smo_delegate(*this, FUNC(gaelco_ms_mod61_decoder_device::irq_ack_w)));
+		install_irq_ack(space, start, end);
 	}
 	else if (select == SEL_RAM)
 	{
@@ -164,23 +135,6 @@ void gaelco_ms_mod61_decoder_device::install(address_space &space, offs_t start,
 	}
 	else
 	{
-		m_install_cb(space, start, end, select, lines);
+		install_board(space, start, end, select, lines);
 	}
-}
-
-
-u16 gaelco_ms_mod61_decoder_device::irq_ack_r()
-{
-	if (!machine().side_effects_disabled())
-	{
-		m_irq_ack_cb(1);
-		m_irq_ack_cb(0);
-	}
-	return u16(m_space->unmap());
-}
-
-void gaelco_ms_mod61_decoder_device::irq_ack_w(u16 data)
-{
-	m_irq_ack_cb(1);
-	m_irq_ack_cb(0);
 }
